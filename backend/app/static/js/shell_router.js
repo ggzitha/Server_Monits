@@ -54,7 +54,6 @@
     const dock = window.MonitsUI.createDock(dockEl, stripEl);
 
     let currentPath = normalizePath(window.location.pathname);
-    let parkedDrawerInfo = null;
     let mountedWorkspaceKey = null;
     let activeWorkspaceHandle = null;
     let activeDockHandle = null;
@@ -73,16 +72,6 @@
     function closeAllDropdowns() {
       topbar.querySelectorAll(".ms-dropdown.open").forEach((d) => d.classList.remove("open"));
       topbar.querySelectorAll('[aria-expanded="true"]').forEach((b) => b.setAttribute("aria-expanded", "false"));
-    }
-
-    function returnParkedDrawer() {
-      if (!parkedDrawerInfo) return;
-      const { drawerEl, bodyEl } = parkedDrawerInfo;
-      if (drawerEl && bodyEl) {
-        drawerEl.appendChild(bodyEl);
-        drawerEl.classList.remove("open");
-      }
-      parkedDrawerInfo = null;
     }
 
     function destroyActiveWorkspace() {
@@ -201,6 +190,7 @@
       }
 
       updateActiveNav(path);
+      window.dispatchEvent(new CustomEvent("monits-route-changed", { detail: { path, meta } }));
       const panel = getPanel();
 
       if (meta.kind === "scene") {
@@ -208,7 +198,6 @@
         destroyActiveDock();
         workspaceEl.classList.remove("open");
         mountedWorkspaceKey = null;
-        returnParkedDrawer();
         dock.close();
         if (panel && typeof panel.setMode === "function" && panel._mode !== meta.mode) {
           panel.setMode(meta.mode);
@@ -223,7 +212,6 @@
         destroyActiveDock();
         workspaceEl.classList.remove("open");
         mountedWorkspaceKey = null;
-        returnParkedDrawer();
 
         if (meta.key === "sensors" && typeof window.SensorsLightsUI?.mount === "function") {
           activeDockHandle = window.SensorsLightsUI.mount(dock, {
@@ -245,32 +233,23 @@
           return;
         }
 
-        const drawerMap = { wifi: "drawerWifiSurvey" };
-        const drawerEl = document.getElementById(drawerMap[meta.drawer]);
-        const bodyEl = drawerEl?.querySelector(".monits-drawer-body");
-        if (drawerEl && bodyEl) {
-          parkedDrawerInfo = { drawerEl, bodyEl };
-          drawerEl.classList.add("open");
-          dock.open({
-            id: meta.key,
-            title: routeTitle(meta),
-            icon: meta.icon,
-            contentNode: bodyEl,
-            onClose: () => {
-              returnParkedDrawer();
-            },
+        if (meta.key === "wifi" && typeof window.WifiSurveyUI?.mount === "function") {
+          activeDockHandle = window.WifiSurveyUI.mount(dock, {
+            lang,
+            canWrite: canWriteAlerts,
+            router: api,
           });
-          if (meta.drawer === "wifi") {
-            window.refreshWifiSurveyPanel?.();
-          }
+          window._wifiSurveyCtrl = activeDockHandle;
+          syncTopbarFromPanel();
+          return;
         }
+
         syncTopbarFromPanel();
         return;
       }
 
       // Full-width Workspace view inside the SAME shell
       destroyActiveDock();
-      returnParkedDrawer();
       dock.close();
       workspaceEl.classList.add("open");
 

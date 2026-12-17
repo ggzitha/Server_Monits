@@ -10,12 +10,14 @@ import json
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.api.deps import get_current_user, get_db
+from backend.app.api.deps import get_current_user, get_db, require_permission
+from backend.app.core.audit import record_audit_log
+from backend.app.db.models.audit import AuditLog
 from backend.app.db.models.system_config import SystemConfig
 from backend.app.services.notifier import notifier
 
@@ -152,6 +154,10 @@ class WifiSurveyImportPayload(BaseModel):
     replace: bool = False
 
 
+class WifiSurveyBulkDeletePayload(BaseModel):
+    ids: List[str] = Field(..., min_length=1, max_length=500)
+
+
 async def _load_points(db: AsyncSession) -> List[Dict[str, Any]]:
     res = await db.execute(select(SystemConfig).where(SystemConfig.key == WIFI_SURVEY_CONFIG_KEY))
     cfg = res.scalar_one_or_none()
@@ -269,8 +275,9 @@ async def export_wifi_survey(
 @router.post("/import", status_code=status.HTTP_201_CREATED)
 async def import_wifi_survey(
     payload: WifiSurveyImportPayload,
+    request: Request,
     db: AsyncSession = Depends(get_db),
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_permission("sensors:write")),
 ):
     """Import Wi-Fi RSSI survey points from JSON or CSV (preserving band and channel)."""
     raw_items: List[Dict[str, Any]] = []
@@ -309,21 +316,69 @@ async def import_wifi_survey(
         existing.append(rec)
         added.append(rec)
     await _save_points(db, existing)
+    await record_audit_log(
+        db=db,
+        action="wifi.point.import",
+        user_id=str(current_user.id),
+        resource_type="wifi_survey",
+        resource_id=f"import:{len(added)}",
+        details={"format": payload.format, "imported": len(added), "replace": payload.replace},
+        request=request,
+    )
     await notifier.broadcast_json({"type": "wifi_survey_updated", "action": "import", "count": len(added)})
     return {"status": "ok", "imported": len(added), "total": len(existing)}
+
+
+@router.post("/bulk-delete")
+async def bulk_delete_wifi_survey_points(
+    payload: WifiSurveyBulkDeletePayload,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(require_permission("sensors:write")),
+):
+    """Delete multiple Wi-Fi RSSI survey points in one atomic request."""
+    target_ids = {str(i).strip() for i in payload.ids if str(i).strip()}
+    points = await _load_points(db)
+    removed = [p for p in points if str(p.get("id")) in target_ids]
+    if not removed:
+        return {"status": "deleted", "deleted": 0, "ids": []}
+    remaining = [p for p in points if str(p.get("id")) not in target_ids]
+    removed_ids = [str(p.get("id")) for p in removed]
+    await _save_points(db, remaining)
+    await record_audit_log(
+        db=db,
+        action="wifi.point.bulk_delete",
+        user_id=str(current_user.id),
+        resource_type="wifi_survey",
+        resource_id=",".join(removed_ids[:5]),
+        details={"count": len(removed_ids), "ids": removed_ids},
+        request=request,
+    )
+    await notifier.broadcast_json({"type": "wifi_survey_updated", "action": "bulk_delete", "ids": removed_ids})
+    return {"status": "deleted", "deleted": len(removed_ids), "ids": removed_ids}
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def add_wifi_survey_point(
     data: WifiSurveyPointCreate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_permission("sensors:write")),
 ):
     """Add a single Wi-Fi RSSI survey point."""
     points = await _load_points(db)
     rec = _make_record(data)
     points.append(rec)
     await _save_points(db, points)
+    await record_audit_log(
+        db=db,
+        action="wifi.point.create",
+        user_id=str(current_user.id),
+        resource_type="wifi_survey",
+        resource_id=rec["id"],
+        details={"ssid": rec["ssid"], "band": rec["band"], "channel": rec["channel"], "rssi_dbm": rec["rssi_dbm"], "floor_id": rec["floor_id"]},
+        request=request,
+    )
     await notifier.broadcast_json({"type": "wifi_survey_updated", "action": "add", "point": rec})
     return rec
 
@@ -331,24 +386,66 @@ async def add_wifi_survey_point(
 @router.post("/batch", status_code=status.HTTP_201_CREATED)
 async def batch_upload_wifi_survey(
     payload: WifiSurveyBatchUpload,
+    request: Request,
     db: AsyncSession = Depends(get_db),
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_permission("sensors:write")),
 ):
     """Upload a batch of Wi-Fi RSSI survey points (used by survey-agent CLI)."""
     points = await _load_points(db)
     added = [_make_record(item) for item in payload.points]
     points.extend(added)
     await _save_points(db, points)
+    await record_audit_log(
+        db=db,
+        action="wifi.point.batch",
+        user_id=str(current_user.id),
+        resource_type="wifi_survey",
+        resource_id=f"batch:{len(added)}",
+        details={"count": len(added)},
+        request=request,
+    )
     await notifier.broadcast_json({"type": "wifi_survey_updated", "action": "batch", "count": len(added)})
     return {"status": "ok", "added": len(added), "points": added}
+
+
+@router.get("/{point_id}/activity")
+async def get_wifi_point_activity(
+    point_id: str,
+    limit: int = Query(default=30, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Return audit activity history for a Wi-Fi survey RSSI point."""
+    q = (
+        select(AuditLog)
+        .where(AuditLog.resource_type == "wifi_survey", AuditLog.resource_id == point_id)
+        .order_by(desc(AuditLog.created_at))
+        .limit(limit)
+    )
+    rows = (await db.execute(q)).scalars().all()
+    return {
+        "point_id": point_id,
+        "events": [
+            {
+                "id": str(r.id),
+                "action": r.action,
+                "user_id": r.user_id,
+                "details": r.details or {},
+                "ip_address": r.ip_address or "",
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in rows
+        ],
+    }
 
 
 @router.put("/{point_id}")
 async def update_wifi_survey_point(
     point_id: str,
     data: WifiSurveyPointUpdate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_permission("sensors:write")),
 ):
     """Update an existing Wi-Fi RSSI survey point (including Band and Channel)."""
     points = await _load_points(db)
@@ -379,6 +476,15 @@ async def update_wifi_survey_point(
     target["measured_at"] = datetime.now(timezone.utc).isoformat()
 
     await _save_points(db, points)
+    await record_audit_log(
+        db=db,
+        action="wifi.point.update",
+        user_id=str(current_user.id),
+        resource_type="wifi_survey",
+        resource_id=point_id,
+        details={"ssid": target["ssid"], "band": target["band"], "channel": target["channel"], "rssi_dbm": target["rssi_dbm"]},
+        request=request,
+    )
     await notifier.broadcast_json({"type": "wifi_survey_updated", "action": "update", "point": target})
     return target
 
@@ -386,14 +492,25 @@ async def update_wifi_survey_point(
 @router.delete("/{point_id}")
 async def delete_wifi_survey_point(
     point_id: str,
+    request: Request,
     db: AsyncSession = Depends(get_db),
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_permission("sensors:write")),
 ):
     """Delete a single Wi-Fi RSSI survey point."""
     points = await _load_points(db)
-    new_points = [p for p in points if p.get("id") != point_id]
-    if len(new_points) == len(points):
+    target = next((p for p in points if p.get("id") == point_id), None)
+    if not target:
         raise HTTPException(status_code=404, detail="Wi-Fi survey point not found")
+    new_points = [p for p in points if p.get("id") != point_id]
     await _save_points(db, new_points)
+    await record_audit_log(
+        db=db,
+        action="wifi.point.delete",
+        user_id=str(current_user.id),
+        resource_type="wifi_survey",
+        resource_id=point_id,
+        details={"ssid": target.get("ssid"), "band": target.get("band"), "rssi_dbm": target.get("rssi_dbm")},
+        request=request,
+    )
     await notifier.broadcast_json({"type": "wifi_survey_updated", "action": "delete", "id": point_id})
     return {"status": "deleted", "id": point_id}

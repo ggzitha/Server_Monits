@@ -501,17 +501,37 @@ def run_smoke_test():
                 raise RuntimeError(f"Returning to Live did not restore live gauge/chart: before={live_temp_before}, after={live_after}")
             print(f"  ✓ Time Travel 3-timestamp check PASSED (pill === gauge === chart cursor at 15%, 50%, 85% + Live restored): {[(s['pillState'], s['ringText'], s['ttBadge']) for s in tt_samples]}")
 
-            # Verify Tasks 1, 2, 3: Wi-Fi Survey Band/Channel CRUD, Floating AP dropdown with Band/Channel, duplicate legend (a) REMOVED & replaced with Channel/WiFi dropdown while main Neon3D legend remains
-            print(">> [5b/8] Verifying Wi-Fi Survey Band/Channel, AP Dropdown, Single Legend & Channel Filter...")
-            page.evaluate("() => window.toggleMonitsDrawer('wifi')")
-            page.wait_for_selector("#monitsDock.open", timeout=5000)
-            page.fill("#newWifiSsid", "AP-Lobby-Main")
-            page.fill("#newWifiRssi", "-44")
-            page.select_option("#newWifiBand", "5GHz")
-            page.fill("#newWifiChannel", "36")
-            page.click("#btnAddWifiRssi")
-            page.wait_for_function("() => (document.querySelector('#wifiSurveyStatusMsg')?.innerText || '').includes('AP-Lobby-Main')", timeout=8000)
+            # Verify Step 8: Unified Docked Wi-Fi Survey DataTable + 2-Tab Inspector (legacy #drawerWifiSurvey deleted!)
+            print(">> [5b/8] Testing Step 8 Wi-Fi Survey Docked Table, Inspector, Shared Band/Channel Filter & Single Legend...")
+            if page.locator("#drawerWifiSurvey").count() != 0 or page.locator(".monits-drawer").count() != 0:
+                raise RuntimeError("Legacy #drawerWifiSurvey and .monits-drawer elements must be completely deleted in Step 8!")
 
+            page.evaluate("() => window.toggleMonitsDrawer('wifi')")
+            page.wait_for_selector("#monitsDock.open #msNewWifiPointBtn", timeout=5000)
+            page.wait_for_selector("#monitsDock #msWifiFilterSsid", timeout=5000)
+            page.wait_for_selector("#monitsDock #msWifiFilterBandChannel", timeout=5000)
+
+            # Create a new RSSI survey point via the docked 2-tab Inspector
+            page.click("#msNewWifiPointBtn")
+            page.wait_for_selector("#msWifiSsidInput", timeout=5000)
+            page.fill("#msWifiSsidInput", "AP-Lobby-Main")
+            page.fill("#msWifiRssiInput", "-44")
+            page.select_option("#msWifiBandSelect", "5GHz")
+            page.fill("#msWifiChannelInput", "36")
+            page.click("#msWifiSaveBtn")
+            page.wait_for_selector("#msNewWifiPointBtn", timeout=8000)
+            page.wait_for_function("() => (document.querySelector('#msWifiPointsTableWrap')?.innerText || '').includes('AP-Lobby-Main')", timeout=8000)
+
+            # Verify editing existing point opens 2-tab Inspector (General | Activity) and updates cleanly
+            page.locator('#msWifiPointsTableWrap tr:has-text("AP-Lobby-Main") button[data-edit-wifi]').click()
+            page.wait_for_selector('#msWifiRssiInput', timeout=5000)
+            page.wait_for_selector('#monitsDock [data-tab="activity"]', timeout=5000)
+            page.fill("#msWifiRssiInput", "-42")
+            page.click("#msWifiSaveBtn")
+            page.wait_for_selector("#msNewWifiPointBtn", timeout=8000)
+            page.wait_for_function("() => (document.querySelector('#msWifiPointsTableWrap')?.innerText || '').includes('-42 dBm')", timeout=8000)
+
+            # Verify shared Band/Channel filter syncs between dock and floating #wifiSsidBar + single Neon3D legend
             wifi_ui_check = page.evaluate("""() => {
                 const v3d = document.querySelector('neonplan3d-panel').shadowRoot.querySelector('fp3d-view3d');
                 v3d.heatMode = 'wifi';
@@ -523,7 +543,7 @@ def run_smoke_test():
                 const chOpts = Array.from(chSelect?.options || []).map(o => o.value);
                 const barText = bar?.innerText || '';
                 const hasDuplicateLegend = barText.includes('-88 dBm') || barText.includes('-32 dBm');
-                const badges = Array.from(document.querySelectorAll('#wifiSurveyPointsList .wifi-band-badge')).map(b => b.textContent.trim());
+                const badges = Array.from(document.querySelectorAll('#msWifiPointsTableWrap .wifi-band-badge')).map(b => b.textContent.trim());
                 return { apOpts, hasChannelSelect: !!chSelect, chOpts, hasDuplicateLegend, badges };
             }""")
             page.wait_for_timeout(300)
@@ -538,10 +558,18 @@ def run_smoke_test():
             if not any("AP-Lobby-Main" in o and "5 GHz" in o and "ch36" in o for o in wifi_ui_check["apOpts"]):
                 raise RuntimeError(f"Floating AP dropdown missing Band/Channel info: {wifi_ui_check['apOpts']}")
             if not any("5G" in b for b in wifi_ui_check["badges"]):
-                raise RuntimeError(f"Band badge missing in Measured RSSI Points list: {wifi_ui_check['badges']}")
+                raise RuntimeError(f"Band badge missing in Measured RSSI Points table: {wifi_ui_check['badges']}")
             if not main_legend_present:
                 raise RuntimeError("Main Neon3D canvas RSSI legend (.fp3d-legend) was missing!")
-            print(f"  ✓ Wi-Fi Survey Band/Channel verified: badges={wifi_ui_check['badges']}, AP options={wifi_ui_check['apOpts']}, duplicate legend removed, main .fp3d-legend active.")
+
+            # Verify bidirectional Band/Channel filter sync (changing dock select updates floating #liveWifiBandChannelSelect)
+            page.select_option("#msWifiFilterBandChannel", "band:5GHz")
+            page.wait_for_timeout(200)
+            synced_band = page.evaluate("() => document.getElementById('liveWifiBandChannelSelect')?.value")
+            if synced_band != "band:5GHz":
+                raise RuntimeError(f"Shared Band/Channel filter did not sync to floating bar: got '{synced_band}'")
+            page.select_option("#msWifiFilterBandChannel", "")
+            print(f"  ✓ Step 8 Wi-Fi Survey Docked Table, 2-Tab Inspector, Shared Band/Channel Filter & Single Legend verified: badges={wifi_ui_check['badges']}")
             page.evaluate("() => { window.toggleMonitsDrawer(null); const v3d = document.querySelector('neonplan3d-panel').shadowRoot.querySelector('fp3d-view3d'); v3d.heatMode = 'none'; v3d.applyTint(); }")
 
             # Verify Task 4: Theme Picker (Dark <-> Light) applies instantly to Neon3D without reload & persists across pages!

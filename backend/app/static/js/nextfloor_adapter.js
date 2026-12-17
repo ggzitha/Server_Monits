@@ -2808,24 +2808,29 @@ export async function createNextFloorHass(options = {}) {
       }
       return null;
     },
-    async updateWifiSurveyPoint(pointId, { ssid, band, channel, rssi_dbm, x, z }) {
+    async updateWifiSurveyPoint(pointId, { ssid, bssid, band, channel, rssi_dbm, floor_id, x, z, y, notes }) {
       const res = await fetch(`/api/v1/wifi-survey/${encodeURIComponent(pointId)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": getCsrfToken() },
         body: JSON.stringify({
           ...(ssid ? { ssid } : {}),
+          ...(bssid !== undefined ? { bssid } : {}),
           ...(band ? { band: normalizeBandClient(band, channel) } : {}),
           ...(channel !== undefined && channel !== null && channel !== "" ? { channel: Number(channel) } : {}),
           ...(rssi_dbm !== undefined && rssi_dbm !== "" ? { rssi_dbm: Number(rssi_dbm) } : {}),
+          ...(floor_id ? { floor_id } : {}),
           ...(x !== undefined && x !== "" ? { x: Number(x) } : {}),
-          ...(z !== undefined && z !== "" ? { z: Number(z) } : {})
+          ...(z !== undefined && z !== "" ? { z: Number(z) } : {}),
+          ...(y !== undefined && y !== "" ? { y: Number(y) } : {}),
+          ...(notes !== undefined ? { notes } : {})
         })
       });
       if (res.ok) {
+        const updated = await res.json();
         await this.refreshWifiSurveyFromDb();
-        return true;
+        return updated;
       }
-      return false;
+      return null;
     },
     async deleteWifiSurveyPoint(pointId) {
       const res = await fetch(`/api/v1/wifi-survey/${encodeURIComponent(pointId)}`, {
@@ -2837,6 +2842,20 @@ export async function createNextFloorHass(options = {}) {
         return true;
       }
       return false;
+    },
+    async bulkDeleteWifiSurveyPoints(ids) {
+      if (!Array.isArray(ids) || !ids.length) return { deleted: 0, ids: [] };
+      const res = await fetch("/api/v1/wifi-survey/bulk-delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": getCsrfToken() },
+        body: JSON.stringify({ ids })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        await this.refreshWifiSurveyFromDb();
+        return data;
+      }
+      return null;
     },
     async importWifiSurvey(format, data, replace = false) {
       const res = await fetch("/api/v1/wifi-survey/import", {
