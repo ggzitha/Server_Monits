@@ -305,19 +305,15 @@
         window._secCtrl = ctrl;
         activeWorkspaceHandle = ctrl;
       } else if (meta.key === "alerts") {
-        workspaceInner.innerHTML = `
-          <div class="ms-page-head">
-            <div>
-              <h2 class="ms-page-title">🔔 ${routeTitle(meta)}</h2>
-              <p class="ms-page-sub">${lang === "id" ? "Aturan Ambang Batas, Linimasa Insiden Terpadu & Laporan Eksekutif." : "Threshold Rules, Unified Incident Timeline & Executive Reports."}</p>
-            </div>
-          </div>
-          <div id="alertsAppRoot"></div>
-        `;
-        window._alertsCtrl = window.AlertsReportsUI?.mount(document.getElementById("alertsAppRoot"), {
+        workspaceInner.innerHTML = `<div id="alertsAppRoot"></div>`;
+        const ctrl = window.AlertsReportsUI?.mount(document.getElementById("alertsAppRoot"), {
           lang,
           canWrite: canWriteAlerts,
+          dock,
+          router: api,
         });
+        window._alertsCtrl = ctrl;
+        activeWorkspaceHandle = ctrl;
       } else if (meta.key === "users") {
         activeWorkspaceHandle = await window.AdminViews?.mountUsers(workspaceInner, {
           lang,

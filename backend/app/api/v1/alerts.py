@@ -118,6 +118,16 @@ class IncidentUpdate(BaseModel):
     comment: Optional[str] = None
 
 
+class BulkRulesAction(BaseModel):
+    action: str = Field(..., max_length=24)  # enable | disable | delete
+    rule_ids: List[str] = Field(..., min_length=1)
+
+
+class BulkIncidentsAction(BaseModel):
+    action: str = Field(..., max_length=24)  # acknowledge | resolve | delete
+    incident_ids: List[str] = Field(..., min_length=1)
+
+
 def evaluate_rule_value(
     value: Optional[float],
     operator: str,
@@ -170,12 +180,14 @@ def _serialize_rule(r: AlertRule) -> Dict[str, Any]:
 
 def _serialize_incident(a: Alert, sensor_map: Dict[str, Sensor]) -> Dict[str, Any]:
     s = sensor_map.get(a.sensor_id)
+    meta = (s.metadata_json or {}) if s else {}
     return {
         "id": a.id,
         "source": "environment",
         "sensor_id": a.sensor_id,
         "sensor_name": s.name if s else a.sensor_id,
         "sensor_identifier": s.identifier if s else "",
+        "floor_id": meta.get("floor_id", "ground"),
         "metric_type": a.metric_type,
         "severity": a.severity,
         "reading_value": round(float(a.reading_value), 2),
@@ -265,6 +277,67 @@ async def create_alert_rule(
     await _write_audit(db, current_user, request, "alert.rule.create", "alert_rule", rule.id, {"name": rule.name})
     await db.commit()
     return _serialize_rule(rule)
+
+
+@router.post("/rules/bulk")
+async def bulk_alert_rules(
+    body: BulkRulesAction,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("sensors:write")),
+):
+    act = body.action.strip().lower()
+    if act not in ("enable", "disable", "delete"):
+        raise HTTPException(status_code=400, detail=f"Invalid bulk rule action '{act}'")
+    ids = list(dict.fromkeys(body.rule_ids))
+    rows = (await db.execute(select(AlertRule).where(AlertRule.id.in_(ids)))).scalars().all()
+    affected = []
+    for r in rows:
+        affected.append(r.id)
+        if act == "enable":
+            r.enabled = True
+        elif act == "disable":
+            r.enabled = False
+        elif act == "delete":
+            await db.delete(r)
+    if affected:
+        await _write_audit(db, current_user, request, f"alert.rule.bulk_{act}", "alert_rule", ",".join(affected[:5]), {"count": len(affected), "ids": affected})
+        await db.commit()
+    return {"action": act, "affected": len(affected), "ids": affected}
+
+
+@router.get("/rules/{rule_id}/activity")
+async def get_alert_rule_activity(
+    rule_id: str,
+    limit: int = Query(default=30, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("sensors:read")),
+):
+    rule = (await db.execute(select(AlertRule).where(AlertRule.id == rule_id))).scalar_one_or_none()
+    if not rule:
+        raise HTTPException(status_code=404, detail="Alert rule not found")
+    aud_rows = (
+        await db.execute(
+            select(AuditLog, User.username)
+            .outerjoin(User, AuditLog.user_id == User.id)
+            .where(AuditLog.resource_id == rule.id)
+            .order_by(AuditLog.created_at.desc())
+            .limit(limit)
+        )
+    ).all()
+    return {
+        "rule_id": rule.id,
+        "events": [
+            {
+                "id": log.id,
+                "action": log.action,
+                "username": uname or "system",
+                "details": log.details or {},
+                "timestamp": log.created_at.isoformat() if log.created_at else None,
+            }
+            for log, uname in aud_rows
+        ],
+    }
 
 
 @router.patch("/rules/{rule_id}")
@@ -419,6 +492,7 @@ async def list_incidents(
             "sensor_id": ev.device_id,
             "sensor_name": dev.name if dev else ev.device_id,
             "sensor_identifier": dev.entity_id if dev else "",
+            "floor_id": dev.floor_id if dev else "ground",
             "metric_type": ev.event_type,
             "severity": ev.severity,
             "reading_value": None,
@@ -470,6 +544,40 @@ async def create_incident(
     await _write_audit(db, current_user, request, "alert.incident.create", "alert", alert.id, {"sensor": sensor.name, "severity": alert.severity})
     await db.commit()
     return _serialize_incident(alert, {sensor.id: sensor})
+
+
+@router.post("/incidents/bulk")
+async def bulk_incidents(
+    body: BulkIncidentsAction,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("sensors:write")),
+):
+    act = body.action.strip().lower()
+    if act not in ("acknowledge", "resolve", "delete"):
+        raise HTTPException(status_code=400, detail=f"Invalid bulk incident action '{act}'")
+    ids = list(dict.fromkeys(body.incident_ids))
+    rows = (await db.execute(select(Alert).where(Alert.id.in_(ids)))).scalars().all()
+    now = datetime.now(timezone.utc)
+    affected = []
+    for a in rows:
+        affected.append(a.id)
+        if act == "acknowledge":
+            a.status = "acknowledged"
+            a.acknowledged_by = current_user.id
+            a.acknowledged_at = now
+        elif act == "resolve":
+            a.status = "resolved"
+            a.resolved_at = now
+            if not a.acknowledged_at:
+                a.acknowledged_by = current_user.id
+                a.acknowledged_at = now
+        elif act == "delete":
+            await db.delete(a)
+    if affected:
+        await _write_audit(db, current_user, request, f"alert.incident.bulk_{act}", "alert", ",".join(affected[:5]), {"count": len(affected), "ids": affected})
+        await db.commit()
+    return {"action": act, "affected": len(affected), "ids": affected}
 
 
 @router.patch("/incidents/{alert_id}")

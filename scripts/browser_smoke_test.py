@@ -1139,11 +1139,11 @@ def run_smoke_test():
                 raise RuntimeError(f"Device positions drifted after Backup/Export Import + reload! Got: {after_reload_pos}")
             print(f"  ✓ Full Backup Export/Restore & File Export/Import preserved EXACT device/sensor/rack coordinates across reload: {after_reload_pos}")
 
-            # Phase 7: Verify Unified Alerts (/alerts) via deep link + Responsive Viewports (phone/tablet/desktop/ultrawide)
-            print(">> [8/8] Verifying Phase 7 Alerts (/alerts) deep-link & responsive unified topbar...")
+            # Step 7: Verify Unified Alerts (/alerts) via deep link + Responsive Viewports (phone/tablet/desktop/ultrawide)
+            print(">> [8/8] Verifying Step 7 Unified Alerts (/alerts: DataTables, Docked Inspectors & Reports) + responsive topbar...")
             page.goto(f"{BASE_URL}/alerts")
             page.wait_for_selector("#alertsAppRoot .ar-kpis", timeout=10000)
-            page.wait_for_selector("#alertsAppRoot table.ar-table tbody tr", timeout=10000)
+            page.wait_for_selector("#alertsAppRoot table.ms-table tbody tr", timeout=10000)
 
             # Verify unified header & active Alerts menu item
             alerts_nav_active = page.evaluate("""() => {
@@ -1163,32 +1163,32 @@ def run_smoke_test():
                     raise RuntimeError(f"Topbar wrapped on {vp_name} ({vp['width']}x{vp['height']}): height={h}px")
             print("  ✓ Unified 52px single-row topbar verified across phone (390px), tablet (768px), desktop (1600px), and ultrawide (2560px)!")
 
-            # Create a custom threshold rule via UI form
+            # Create a custom threshold rule via docked #monitsDock Rule Inspector
             page.click("#arNewRuleBtn")
-            page.wait_for_selector("#arRuleForm", timeout=5000)
-            page.fill('#arRuleForm input[name="name"]', "Smoke Test Overheat Rule")
-            page.fill('#arRuleForm input[name="warning_threshold"]', "26.5")
-            page.fill('#arRuleForm input[name="critical_threshold"]', "29.5")
-            page.click('#arRuleForm button[type="submit"]')
+            page.wait_for_selector("#monitsDock.open #arRuleForm", timeout=5000)
+            page.fill('#monitsDock #arRuleForm input[name="name"]', "Smoke Test Overheat Rule")
+            page.fill('#monitsDock #arRuleForm input[name="warning_threshold"]', "26.5")
+            page.fill('#monitsDock #arRuleForm input[name="critical_threshold"]', "29.5")
+            page.click('#monitsDock #arSaveRuleBtn')
             page.wait_for_function("() => (document.querySelector('#alertsAppRoot')?.innerText || '').includes('Smoke Test Overheat Rule')", timeout=8000)
 
             # Evaluate rules
             page.click("#arEvalRulesBtn")
             page.wait_for_timeout(400)
 
-            # Switch to Incident Timeline tab, log manual incident & resolve it
-            page.click('.ar-tab-btn[data-tab="incidents"]')
+            # Switch to Incident Timeline tab, log manual incident via docked #monitsDock Inspector & resolve it
+            page.click('#alertsAppRoot .ms-tab[data-tab="incidents"]')
             page.wait_for_selector("#arNewIncBtn", timeout=5000)
             page.click("#arNewIncBtn")
-            page.wait_for_selector("#arIncidentForm", timeout=5000)
-            page.fill('#arIncidentForm input[name="message"]', "Smoke Test Manual Incident")
-            page.click('#arIncidentForm button[type="submit"]')
+            page.wait_for_selector("#monitsDock.open #arIncidentForm", timeout=5000)
+            page.fill('#monitsDock #arIncidentForm input[name="message"]', "Smoke Test Manual Incident")
+            page.click('#monitsDock #arSaveIncBtn')
             page.wait_for_function("() => (document.querySelector('#alertsAppRoot')?.innerText || '').includes('Smoke Test Manual Incident')", timeout=8000)
             page.locator('.ar-inc-status[data-status="resolved"]').first.click()
             page.wait_for_timeout(400)
 
             # Switch to Reports tab & verify export endpoints
-            page.click('.ar-tab-btn[data-tab="reports"]')
+            page.click('#alertsAppRoot .ms-tab[data-tab="reports"]')
             page.wait_for_selector("#arExportCsvBtn", timeout=5000)
             export_ok = page.evaluate("""async () => {
                 const rCsv = await fetch('/api/v1/alerts/reports/export?format=csv');
@@ -1202,8 +1202,8 @@ def run_smoke_test():
                 };
             }""")
             if export_ok["csv"] != 200 or export_ok["html"] != 200 or export_ok["ready"] != 200 or export_ok["nosniff"] != "nosniff":
-                raise RuntimeError(f"Phase 7 reports/hardening check failed: {export_ok}")
-            print(f"  ✓ Phase 7 /alerts UI (Rules CRUD, Incident Timeline, Reports Export & Security Headers) PASSED: {export_ok}")
+                raise RuntimeError(f"Step 7 reports/hardening check failed: {export_ok}")
+            print(f"  ✓ Step 7 Unified /alerts UI (Rules/Incidents DataTables, Docked Inspectors, Reports Export & Security Headers) PASSED: {export_ok}")
 
             # Verify zero external outbound requests
             if outbound_requests:

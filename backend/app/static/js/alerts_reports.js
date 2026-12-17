@@ -1,17 +1,21 @@
 /**
- * alerts_reports.js - Phase 7 Unified Alerting, Threshold Rules, Incident Timeline & Exportable Reports UI.
+ * alerts_reports.js — Step 7 Unified Alerts, Threshold Rules, Incident Timeline & Executive Reports
  *
- * - Full CRUD for Threshold Alert Rules (`/api/v1/alerts/rules`)
- * - Live Threshold Rule Evaluation (`POST /api/v1/alerts/evaluate`)
- * - Full CRUD for Incident Timeline (`/api/v1/alerts/incidents`) + unified Security alerts
- * - Executive & SLA Reports with one-click CSV, JSON, and Printable HTML/PDF export
- * - 100% theme-variable styled (Dark Neon + Light), EN + ID, zero external assets, zero iframes.
+ * - Unified Design System components (ms-card, ms-tabs, ms-btn, ms-input, ms-select, ms-badge, DataTable, MonitsUI.toast/confirm).
+ * - Full CRUD for Threshold Rules (`/api/v1/alerts/rules`) with searchable/filterable DataTable, bulk enable/disable/delete,
+ *   and 2-tab Docked Rule Inspector inside `#monitsDock` (General | Activity) + Undo toasts.
+ * - Full CRUD for Incident Timeline (`/api/v1/alerts/incidents`) with searchable/filterable DataTable, bulk ack/resolve/delete,
+ *   Docked Incident Inspector inside `#monitsDock`, and **Focus in 3D** jumping straight to the sensor or security device!
+ * - Executive & SLA Reports with one-click CSV, JSON, and Printable HTML/PDF export.
+ * - Dark (neon) & Light themes, EN + ID i18n, zero external assets, zero full-page reloads.
  */
 (function () {
   "use strict";
 
   const I18N = {
     en: {
+      title: "Alerts & Reports",
+      subtitle: "Threshold rules, unified incident timeline, 3D scene focus & executive SLA reports.",
       tab_rules: "Threshold Rules",
       tab_incidents: "Incident Timeline",
       tab_reports: "Executive Reports",
@@ -23,9 +27,9 @@
       racks: "racks",
       devices: "devices",
       rules_enabled: "rules active",
-      new_rule: "+ New Rule",
-      evaluate_now: "Evaluate Rules Now",
-      log_incident: "+ Log Incident",
+      new_rule: "New Rule",
+      evaluate_now: "Evaluate Rules",
+      log_incident: "Log Incident",
       edit: "Edit",
       del: "Delete",
       save: "Save",
@@ -46,11 +50,6 @@
       cooldown: "Cooldown (min)",
       webhook: "Webhook URL (Optional)",
       description: "Description",
-      no_rules: "No threshold rules configured.",
-      no_incidents: "No incidents matching the current filter.",
-      filter_status: "Status",
-      filter_severity: "Severity",
-      all: "All",
       active: "Active",
       acknowledged: "Acknowledged",
       resolved: "Resolved",
@@ -68,17 +67,15 @@
       infra_summary: "Infrastructure & Capacity Summary",
       sec_summary: "Security & Access Posture",
       inc_summary: "Incident & SLA Breakdown",
-      confirm_del_rule: "Delete this threshold rule?",
-      confirm_del_inc: "Delete this incident permanently?",
       eval_done: "Evaluation complete",
       triggered: "new incident(s) triggered",
       saved_ok: "Saved successfully",
       deleted_ok: "Deleted successfully",
-      security_source: "Security",
-      env_source: "Environment",
-      open_security: "Open Security",
+      focus_3d: "Focus 3D",
     },
     id: {
+      title: "Peringatan & Laporan",
+      subtitle: "Aturan ambang batas, linimasa insiden terpadu, fokus adegan 3D & laporan eksekutif SLA.",
       tab_rules: "Aturan Ambang Batas",
       tab_incidents: "Linimasa Insiden",
       tab_reports: "Laporan Eksekutif",
@@ -90,9 +87,9 @@
       racks: "rak",
       devices: "perangkat",
       rules_enabled: "aturan aktif",
-      new_rule: "+ Aturan Baru",
-      evaluate_now: "Evaluasi Aturan Sekarang",
-      log_incident: "+ Catat Insiden",
+      new_rule: "Aturan Baru",
+      evaluate_now: "Evaluasi Aturan",
+      log_incident: "Catat Insiden",
       edit: "Ubah",
       del: "Hapus",
       save: "Simpan",
@@ -113,11 +110,6 @@
       cooldown: "Jeda (menit)",
       webhook: "URL Webhook (Opsional)",
       description: "Deskripsi",
-      no_rules: "Belum ada aturan ambang batas.",
-      no_incidents: "Tidak ada insiden sesuai filter.",
-      filter_status: "Status",
-      filter_severity: "Tingkat Keparahan",
-      all: "Semua",
       active: "Aktif",
       acknowledged: "Diakui",
       resolved: "Selesai",
@@ -135,34 +127,13 @@
       infra_summary: "Ringkasan Infrastruktur & Kapasitas",
       sec_summary: "Postur Keamanan & Akses",
       inc_summary: "Rincian Insiden & SLA",
-      confirm_del_rule: "Hapus aturan ambang batas ini?",
-      confirm_del_inc: "Hapus insiden ini secara permanen?",
       eval_done: "Evaluasi selesai",
       triggered: "insiden baru terpicu",
       saved_ok: "Berhasil disimpan",
       deleted_ok: "Berhasil dihapus",
-      security_source: "Keamanan",
-      env_source: "Lingkungan",
-      open_security: "Buka Keamanan",
+      focus_3d: "Fokus 3D",
     },
   };
-
-  function esc(str) {
-    return String(str ?? "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
-
-  function csrfHeaders(json = true) {
-    const h = {};
-    if (json) h["Content-Type"] = "application/json";
-    if (typeof window.getCsrfToken === "function") {
-      h["X-CSRF-Token"] = window.getCsrfToken();
-    }
-    return h;
-  }
 
   function injectStyles() {
     if (document.getElementById("alerts-reports-styles")) return;
@@ -173,150 +144,31 @@
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
         gap: 12px;
-        margin-bottom: 16px;
+        margin-bottom: 14px;
       }
       .ar-kpi {
-        background: var(--bg-surface);
-        border: 1px solid var(--border-color);
-        border-radius: 12px;
+        background: var(--bg-card);
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-lg);
         padding: 14px 16px;
         box-shadow: var(--card-shadow);
       }
       .ar-kpi-label {
-        font-size: 0.78rem;
+        font-size: 12.5px;
+        font-weight: 600;
         color: var(--text-muted);
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
         margin-bottom: 4px;
       }
       .ar-kpi-val {
-        font-size: 1.45rem;
+        font-size: 22px;
         font-weight: 700;
         color: var(--text-main);
         line-height: 1.2;
       }
       .ar-kpi-sub {
-        font-size: 0.78rem;
+        font-size: 12px;
         color: var(--text-muted);
         margin-top: 4px;
-      }
-      .ar-tabs {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        align-items: center;
-        justify-content: space-between;
-        margin-bottom: 14px;
-      }
-      .ar-tab-group {
-        display: inline-flex;
-        padding: 4px;
-        gap: 4px;
-        border-radius: 999px;
-        background: var(--bg-seg);
-        border: 1px solid var(--border-color);
-      }
-      .ar-tab-btn {
-        border: none;
-        background: transparent;
-        color: var(--text-muted);
-        padding: 7px 14px;
-        border-radius: 999px;
-        font-size: 0.86rem;
-        font-weight: 600;
-        cursor: pointer;
-        transition: background 0.15s, color 0.15s;
-      }
-      .ar-tab-btn.active {
-        background: var(--accent-cyan-soft);
-        color: var(--accent-cyan);
-      }
-      .ar-card {
-        background: var(--bg-surface);
-        border: 1px solid var(--border-color);
-        border-radius: 12px;
-        padding: 16px;
-        box-shadow: var(--card-shadow);
-        margin-bottom: 14px;
-      }
-      .ar-table-wrap {
-        overflow-x: auto;
-      }
-      .ar-table {
-        width: 100%;
-        border-collapse: collapse;
-        font-size: 0.86rem;
-      }
-      .ar-table th, .ar-table td {
-        text-align: left;
-        padding: 10px 12px;
-        border-bottom: 1px solid var(--border-color);
-        vertical-align: middle;
-      }
-      .ar-table th {
-        color: var(--text-muted);
-        font-size: 0.76rem;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
-      }
-      .ar-badge {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        padding: 2px 9px;
-        border-radius: 999px;
-        font-size: 0.74rem;
-        font-weight: 600;
-        white-space: nowrap;
-      }
-      .ar-badge-ok { background: rgba(16,185,129,0.16); color: #10b981; }
-      .ar-badge-warn { background: rgba(245,158,11,0.18); color: #f59e0b; }
-      .ar-badge-crit { background: rgba(239,68,68,0.18); color: #ef4444; }
-      .ar-badge-muted { background: rgba(148,163,184,0.16); color: var(--text-muted); }
-      .ar-badge-info { background: var(--accent-cyan-soft); color: var(--accent-cyan); }
-      .ar-form-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-        gap: 10px;
-        margin-bottom: 12px;
-      }
-      .ar-field label {
-        display: block;
-        font-size: 0.76rem;
-        color: var(--text-muted);
-        margin-bottom: 4px;
-        font-weight: 600;
-      }
-      .ar-field input, .ar-field select, .ar-field textarea {
-        width: 100%;
-        box-sizing: border-box;
-        padding: 8px 10px;
-        border-radius: 8px;
-        border: 1px solid var(--border-color);
-        background: var(--bg-main);
-        color: var(--text-main);
-        font: inherit;
-        font-size: 0.86rem;
-      }
-      .ar-actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-        align-items: center;
-      }
-      .ar-toast {
-        position: fixed;
-        bottom: 20px;
-        right: 20px;
-        z-index: 2000;
-        padding: 10px 16px;
-        border-radius: 10px;
-        background: var(--bg-surface);
-        border: 1px solid var(--accent-cyan);
-        color: var(--text-main);
-        box-shadow: 0 8px 24px rgba(0,0,0,0.35);
-        font-size: 0.86rem;
-        font-weight: 600;
       }
       .ar-grid-2 {
         display: grid;
@@ -330,70 +182,479 @@
   function mount(root, opts = {}) {
     injectStyles();
     const lang = (opts.lang || "en").startsWith("id") ? "id" : "en";
+    const isId = lang === "id";
     const canWrite = Boolean(opts.canWrite);
+    const dock = opts.dock || window.MonitsShell?.dock || null;
+    const router = opts.router || window.MonitsRouter || null;
+    const UI = window.MonitsUI;
+    const esc = UI.esc;
     const t = (k) => (I18N[lang] && I18N[lang][k]) || I18N.en[k] || k;
+    const opLabel = { gt: ">", gte: "≥", lt: "<", lte: "≤" };
 
     const state = {
-      tab: "rules",
+      tab: "rules", // rules | incidents | reports
       rules: [],
       incidents: [],
       sensors: [],
       summary: null,
-      statusFilter: "",
-      severityFilter: "",
-      showRuleForm: false,
-      editingRuleId: null,
-      showIncidentForm: false,
-      editingIncidentId: null,
-      loading: false,
+      rulesTable: { searchQuery: "", metricFilter: "", sortKey: "name", sortDir: "asc", page: 1, selectedIds: new Set() },
+      incTable: { searchQuery: "", statusFilter: "", severityFilter: "", sortKey: "created_at", sortDir: "desc", page: 1, selectedIds: new Set() },
+      inspKind: null, // rule | incident
+      inspTab: "general",
+      inspIsNew: false,
+      inspDraft: null,
+      inspDirty: false,
+      ruleActivity: null,
     };
 
-    function toast(msg, isError = false) {
-      const existing = document.getElementById("arToastEl");
-      if (existing) existing.remove();
-      const el = document.createElement("div");
-      el.id = "arToastEl";
-      el.className = "ar-toast";
-      if (isError) el.style.borderColor = "#ef4444";
-      el.textContent = msg;
-      document.body.appendChild(el);
-      setTimeout(() => el.remove(), 3500);
-    }
-
-    async function apiJson(url, options = {}) {
-      const resp = await fetch(url, options);
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        throw new Error(data.detail || `HTTP ${resp.status}`);
-      }
-      return data;
+    function focusObjectIn3D(inc) {
+      if (!inc) return;
+      if (dock?.isOpen?.()) dock.close();
+      router?.navigate("/");
+      setTimeout(() => {
+        const v3d = document.querySelector("neonplan3d-panel")?.shadowRoot?.querySelector("fp3d-view3d, nf-view3d");
+        if (v3d?.viewer) {
+          if (inc.floor_id && typeof v3d.viewer.setFloor === "function") v3d.viewer.setFloor(inc.floor_id);
+          if (typeof v3d.viewer.fit === "function") v3d.viewer.fit(0);
+        }
+        if (inc.source === "environment" && inc.sensor_identifier) {
+          window.onFocusSensorCard?.(inc.sensor_identifier);
+        }
+      }, 250);
     }
 
     async function loadAll() {
-      state.loading = true;
       try {
-        const incParams = new URLSearchParams();
-        if (state.statusFilter) incParams.set("status", state.statusFilter);
-        if (state.severityFilter) incParams.set("severity", state.severityFilter);
-        const incQuery = incParams.toString() ? `?${incParams.toString()}` : "";
-
         const [rulesRes, incRes, sumRes, sensRes] = await Promise.all([
-          apiJson("/api/v1/alerts/rules"),
-          apiJson(`/api/v1/alerts/incidents${incQuery}`),
-          apiJson("/api/v1/alerts/reports/summary"),
-          apiJson("/api/v1/sensors").catch(() => ({ sensors: [] })),
+          UI.apiFetch("/api/v1/alerts/rules"),
+          UI.apiFetch("/api/v1/alerts/incidents?limit=200"),
+          UI.apiFetch("/api/v1/alerts/reports/summary"),
+          UI.apiFetch("/api/v1/sensors").catch(() => []),
         ]);
         state.rules = rulesRes.rules || [];
         state.incidents = incRes.incidents || [];
         state.summary = sumRes;
-        state.sensors = Array.isArray(sensRes) ? sensRes : (sensRes.sensors || sensRes.items || []);
+        state.sensors = Array.isArray(sensRes) ? sensRes : (sensRes.sensors || []);
       } catch (err) {
-        toast(err.message || "Failed to load alerts data", true);
-      } finally {
-        state.loading = false;
-        render();
+        UI.toast(err.message || "Failed to load alerts", { type: "error" });
       }
+      render();
     }
+
+    // ── Docked Rule Inspector (#monitsDock) ─────────────────────────────────
+
+    async function loadRuleActivity(ruleId) {
+      try {
+        const res = await UI.apiFetch(`/api/v1/alerts/rules/${encodeURIComponent(ruleId)}/activity`);
+        state.ruleActivity = res.events || [];
+      } catch (_) {
+        state.ruleActivity = [];
+      }
+      if (state.inspKind === "rule") renderRuleInspector();
+    }
+
+    function openRuleInspector(rule = null) {
+      if (!dock) return;
+      state.inspKind = "rule";
+      state.inspTab = "general";
+      state.inspIsNew = !rule;
+      state.inspDirty = false;
+      state.ruleActivity = null;
+      state.inspDraft = rule
+        ? { ...rule }
+        : {
+            id: "",
+            name: "",
+            enabled: true,
+            target_scope: "all_sensors",
+            target_id: "",
+            metric_type: "temperature",
+            operator: "gt",
+            warning_threshold: 27.0,
+            critical_threshold: 30.0,
+            cooldown_minutes: 15,
+            notify_webhook_url: "",
+            description: "",
+          };
+      renderRuleInspector();
+    }
+
+    function renderRuleInspector() {
+      const d = state.inspDraft;
+      if (!dock || !d) return;
+      const tabs = [
+        { id: "general", label: isId ? "Umum" : "General" },
+        ...(!state.inspIsNew ? [{ id: "activity", label: isId ? "Aktivitas" : "Activity" }] : []),
+      ];
+
+      let bodyHtml = "";
+      if (state.inspTab === "general") {
+        bodyHtml = `
+          <form id="arRuleForm" style="display:flex;flex-direction:column;gap:12px;">
+            ${state.inspDirty ? `<span class="ms-badge ms-badge-amber" style="align-self:flex-start;">${isId ? "Belum disimpan" : "Unsaved changes"}</span>` : ""}
+            <div class="ms-field">
+              <label class="ms-field-label">${t("rule_name")}</label>
+              <input name="name" class="ms-input" data-rf="name" value="${esc(d.name)}" placeholder="e.g. Hot Aisle Overheat" ${!canWrite ? "disabled" : ""}>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+              <div class="ms-field">
+                <label class="ms-field-label">${t("scope")}</label>
+                <select name="target_scope" class="ms-select" data-rf="target_scope" ${!canWrite ? "disabled" : ""}>
+                  <option value="all_sensors" ${d.target_scope === "all_sensors" ? "selected" : ""}>All Sensors</option>
+                  <option value="sensor" ${d.target_scope === "sensor" ? "selected" : ""}>Specific Sensor</option>
+                  <option value="rack_power" ${d.target_scope === "rack_power" ? "selected" : ""}>Rack Power</option>
+                  <option value="security" ${d.target_scope === "security" ? "selected" : ""}>Security</option>
+                </select>
+              </div>
+              <div class="ms-field">
+                <label class="ms-field-label">${t("metric")}</label>
+                <select name="metric_type" class="ms-select" data-rf="metric_type" ${!canWrite ? "disabled" : ""}>
+                  <option value="temperature" ${d.metric_type === "temperature" ? "selected" : ""}>Temperature (°C)</option>
+                  <option value="humidity" ${d.metric_type === "humidity" ? "selected" : ""}>Humidity (%RH)</option>
+                  <option value="power_kw" ${d.metric_type === "power_kw" ? "selected" : ""}>Power (kW)</option>
+                  <option value="rack_power_pct" ${d.metric_type === "rack_power_pct" ? "selected" : ""}>Rack Power (%)</option>
+                </select>
+              </div>
+              <div class="ms-field">
+                <label class="ms-field-label">${t("operator")}</label>
+                <select name="operator" class="ms-select" data-rf="operator" ${!canWrite ? "disabled" : ""}>
+                  <option value="gt" ${d.operator === "gt" ? "selected" : ""}>&gt; Greater than</option>
+                  <option value="gte" ${d.operator === "gte" ? "selected" : ""}>≥ Greater or equal</option>
+                  <option value="lt" ${d.operator === "lt" ? "selected" : ""}>&lt; Less than</option>
+                  <option value="lte" ${d.operator === "lte" ? "selected" : ""}>≤ Less or equal</option>
+                </select>
+              </div>
+              <div class="ms-field">
+                <label class="ms-field-label">${t("cooldown")}</label>
+                <input type="number" min="1" max="1440" name="cooldown_minutes" class="ms-input" data-rf="cooldown_minutes" value="${esc(d.cooldown_minutes || 15)}" ${!canWrite ? "disabled" : ""}>
+              </div>
+              <div class="ms-field">
+                <label class="ms-field-label">${t("warn_th")}</label>
+                <input type="number" step="0.1" name="warning_threshold" class="ms-input" data-rf="warning_threshold" value="${d.warning_threshold != null ? esc(d.warning_threshold) : ""}" ${!canWrite ? "disabled" : ""}>
+              </div>
+              <div class="ms-field">
+                <label class="ms-field-label">${t("crit_th")}</label>
+                <input type="number" step="0.1" name="critical_threshold" class="ms-input" data-rf="critical_threshold" value="${esc(d.critical_threshold)}" ${!canWrite ? "disabled" : ""}>
+              </div>
+            </div>
+            ${
+              d.target_scope === "sensor"
+                ? `<div class="ms-field"><label class="ms-field-label">${t("sensor")}</label>
+                    <select class="ms-select" data-rf="target_id" ${!canWrite ? "disabled" : ""}>
+                      ${state.sensors.map((s) => `<option value="${esc(s.identifier)}" ${d.target_id === s.identifier ? "selected" : ""}>${esc(s.name)} (${esc(s.identifier)})</option>`).join("")}
+                    </select></div>`
+                : ""
+            }
+            <div class="ms-field">
+              <label class="ms-field-label">${t("webhook")}</label>
+              <input type="url" name="notify_webhook_url" class="ms-input ms-code" data-rf="notify_webhook_url" value="${esc(d.notify_webhook_url || "")}" placeholder="https://..." ${!canWrite ? "disabled" : ""}>
+            </div>
+            <div class="ms-field">
+              <label class="ms-field-label">${t("description")}</label>
+              <textarea name="description" rows="2" class="ms-textarea" data-rf="description" ${!canWrite ? "disabled" : ""}>${esc(d.description || "")}</textarea>
+            </div>
+            <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+              <input type="checkbox" data-rfb="enabled" ${d.enabled ? "checked" : ""} ${!canWrite ? "disabled" : ""}>
+              <span>${t("enabled")}</span>
+            </label>
+          </form>
+        `;
+      } else {
+        if (state.ruleActivity === null) bodyHtml = `<div class="ms-skeleton" style="height:90px;"></div>`;
+        else if (!state.ruleActivity.length) bodyHtml = `<div class="ms-empty">No audit activity for this rule yet.</div>`;
+        else {
+          bodyHtml = `<div style="display:flex;flex-direction:column;gap:8px;">
+            ${state.ruleActivity
+              .map(
+                (ev) => `
+              <div style="padding:8px 10px;border:1px solid var(--border-subtle);border-radius:var(--radius-md);background:var(--bg-app);font-size:12.5px;">
+                <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:2px;">
+                  <span class="ms-badge ms-badge-cyan">${esc(ev.action)}</span>
+                  <span class="ms-code" style="font-size:11px;color:var(--text-dim);">${ev.timestamp ? esc(new Date(ev.timestamp).toLocaleString()) : "—"}</span>
+                </div>
+                <div style="color:var(--text-muted);">${esc(ev.username)} · ${esc(ev.details?.name || "")}</div>
+              </div>`
+              )
+              .join("")}
+          </div>`;
+        }
+      }
+
+      dock.open({
+        id: "alerts_rule_inspector",
+        title: state.inspIsNew ? t("new_rule") : d.name,
+        icon: "📏",
+        tabsHtml: tabs.map((tb) => `<button type="button" class="ms-tab ${state.inspTab === tb.id ? "active" : ""}" data-artab="${tb.id}">${esc(tb.label)}</button>`).join(""),
+        contentHtml: bodyHtml,
+        footerHtml: `
+          ${!state.inspIsNew && canWrite ? `<button type="button" class="ms-btn ms-btn-sm ms-btn-danger" id="arRuleDelBtn" style="margin-right:auto;">🗑️ ${t("del")}</button>` : ""}
+          <button type="button" class="ms-btn" id="arCancelRuleBtn">${t("cancel")}</button>
+          ${canWrite ? `<button type="button" class="ms-btn ms-btn-primary" id="arSaveRuleBtn">💾 ${t("save")}</button>` : ""}
+        `,
+        onClose: () => { state.inspKind = null; state.inspDirty = false; },
+      });
+
+      dock.tabsEl.querySelectorAll("[data-artab]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.inspTab = btn.dataset.artab;
+          if (state.inspTab === "activity" && state.ruleActivity === null && d.id) loadRuleActivity(d.id);
+          renderRuleInspector();
+        });
+      });
+      dock.bodyEl.querySelectorAll("[data-rf]").forEach((inp) => {
+        const sync = () => {
+          state.inspDraft[inp.dataset.rf] = inp.value;
+          state.inspDirty = true;
+          if (inp.dataset.rf === "target_scope") renderRuleInspector();
+        };
+        inp.addEventListener("input", sync);
+        inp.addEventListener("change", sync);
+      });
+      dock.bodyEl.querySelectorAll("[data-rfb]").forEach((cb) => {
+        cb.addEventListener("change", () => {
+          state.inspDraft[cb.dataset.rfb] = cb.checked;
+          state.inspDirty = true;
+        });
+      });
+
+      dock.footEl.querySelector("#arCancelRuleBtn")?.addEventListener("click", () => dock.close());
+      dock.footEl.querySelector("#arSaveRuleBtn")?.addEventListener("click", async () => {
+        const name = String(d.name || "").trim();
+        if (!name) { UI.toast("Rule name is required", { type: "error" }); return; }
+        const payload = {
+          name,
+          enabled: Boolean(d.enabled),
+          target_scope: d.target_scope || "all_sensors",
+          target_id: d.target_scope === "sensor" ? (d.target_id || null) : null,
+          metric_type: d.metric_type || "temperature",
+          operator: d.operator || "gt",
+          warning_threshold: d.warning_threshold !== "" && d.warning_threshold != null ? Number(d.warning_threshold) : null,
+          critical_threshold: Number(d.critical_threshold),
+          cooldown_minutes: Number(d.cooldown_minutes || 15),
+          notify_webhook_url: String(d.notify_webhook_url || "").trim(),
+          description: d.description || "",
+        };
+        try {
+          if (state.inspIsNew) {
+            await UI.apiFetch("/api/v1/alerts/rules", { method: "POST", body: payload });
+          } else {
+            await UI.apiFetch(`/api/v1/alerts/rules/${encodeURIComponent(d.id)}`, { method: "PATCH", body: payload });
+          }
+          dock.close();
+          UI.toast(t("saved_ok"), { type: "ok" });
+          await loadAll();
+        } catch (err) {
+          UI.toast(err.message, { type: "error" });
+        }
+      });
+      dock.footEl.querySelector("#arRuleDelBtn")?.addEventListener("click", async () => {
+        const ok = await UI.confirm({ title: "Delete Alert Rule", message: `Delete threshold rule "${d.name}"?`, confirmLabel: t("del"), danger: true });
+        if (!ok) return;
+        const snap = { ...d };
+        try {
+          await UI.apiFetch(`/api/v1/alerts/rules/${encodeURIComponent(d.id)}`, { method: "DELETE" });
+          dock.close();
+          await loadAll();
+          UI.toast(`Deleted "${snap.name}"`, {
+            type: "ok",
+            undoLabel: isId ? "Urungkan" : "Undo",
+            onUndo: async () => {
+              await UI.apiFetch("/api/v1/alerts/rules", {
+                method: "POST",
+                body: {
+                  name: snap.name,
+                  enabled: snap.enabled,
+                  target_scope: snap.target_scope,
+                  target_id: snap.target_id,
+                  metric_type: snap.metric_type,
+                  operator: snap.operator,
+                  warning_threshold: snap.warning_threshold,
+                  critical_threshold: snap.critical_threshold,
+                  cooldown_minutes: snap.cooldown_minutes,
+                  notify_webhook_url: snap.notify_webhook_url || "",
+                  description: snap.description || "",
+                },
+              });
+              UI.toast(`Restored "${snap.name}"`, { type: "ok" });
+              await loadAll();
+            },
+          });
+        } catch (err) {
+          UI.toast(err.message, { type: "error" });
+        }
+      });
+    }
+
+    // ── Docked Incident Inspector (#monitsDock) ─────────────────────────────
+
+    function openIncidentInspector(inc = null) {
+      if (!dock) return;
+      state.inspKind = "incident";
+      state.inspIsNew = !inc;
+      state.inspDirty = false;
+      state.inspDraft = inc
+        ? { ...inc }
+        : {
+            id: "",
+            source: "environment",
+            sensor_id: state.sensors[0]?.id || state.sensors[0]?.identifier || "",
+            metric_type: "temperature",
+            severity: "warning",
+            reading_value: 28.5,
+            threshold_value: 27.0,
+            message: "",
+            status: "active",
+            comment: "",
+          };
+      renderIncidentInspector();
+    }
+
+    function renderIncidentInspector() {
+      const d = state.inspDraft;
+      if (!dock || !d) return;
+      const isEnv = d.source !== "security";
+
+      dock.open({
+        id: "alerts_incident_inspector",
+        title: state.inspIsNew ? t("log_incident") : `${d.sensor_name || "Incident"}`,
+        icon: d.severity === "critical" ? "🚨" : "⚠️",
+        contentHtml: `
+          <form id="arIncidentForm" style="display:flex;flex-direction:column;gap:12px;">
+            ${
+              !state.inspIsNew && isEnv && canWrite
+                ? `
+              <div style="display:flex;gap:6px;flex-wrap:wrap;padding:8px;border:1px solid var(--border-subtle);border-radius:var(--radius-md);background:var(--bg-app);">
+                ${d.status === "active" ? `<button type="button" class="ms-btn ms-btn-sm" data-insp-st="acknowledged">✓ ${t("ack")}</button>` : ""}
+                ${d.status !== "resolved" ? `<button type="button" class="ms-btn ms-btn-sm ms-btn-primary" data-insp-st="resolved">✔ ${t("resolve")}</button>` : `<button type="button" class="ms-btn ms-btn-sm" data-insp-st="active">↺ ${t("reopen")}</button>`}
+              </div>`
+                : ""
+            }
+            ${
+              state.inspIsNew
+                ? `
+              <div class="ms-field">
+                <label class="ms-field-label">${t("sensor")}</label>
+                <select name="sensor_id" class="ms-select" data-if="sensor_id">
+                  ${state.sensors.map((s) => `<option value="${esc(s.id || s.identifier)}" ${d.sensor_id === (s.id || s.identifier) ? "selected" : ""}>${esc(s.name)} (${esc(s.identifier)})</option>`).join("")}
+                </select>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                <div class="ms-field"><label class="ms-field-label">${t("metric")}</label>
+                  <select name="metric_type" class="ms-select" data-if="metric_type">
+                    <option value="temperature" ${d.metric_type === "temperature" ? "selected" : ""}>Temperature</option>
+                    <option value="humidity" ${d.metric_type === "humidity" ? "selected" : ""}>Humidity</option>
+                    <option value="power_kw" ${d.metric_type === "power_kw" ? "selected" : ""}>Power (kW)</option>
+                  </select>
+                </div>
+                <div class="ms-field"><label class="ms-field-label">Severity</label>
+                  <select name="severity" class="ms-select" data-if="severity">
+                    <option value="warning" ${d.severity === "warning" ? "selected" : ""}>${t("warning")}</option>
+                    <option value="critical" ${d.severity === "critical" ? "selected" : ""}>${t("critical")}</option>
+                  </select>
+                </div>
+                <div class="ms-field"><label class="ms-field-label">${t("reading")}</label><input type="number" step="0.1" name="reading_value" class="ms-input" data-if="reading_value" value="${esc(d.reading_value)}"></div>
+                <div class="ms-field"><label class="ms-field-label">${t("threshold")}</label><input type="number" step="0.1" name="threshold_value" class="ms-input" data-if="threshold_value" value="${esc(d.threshold_value)}"></div>
+              </div>`
+                : `
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                <div class="ms-field"><label class="ms-field-label">Status</label>
+                  <select class="ms-select" data-if="status" ${!isEnv || !canWrite ? "disabled" : ""}>
+                    <option value="active" ${d.status === "active" ? "selected" : ""}>${t("active")}</option>
+                    <option value="acknowledged" ${d.status === "acknowledged" ? "selected" : ""}>${t("acknowledged")}</option>
+                    <option value="resolved" ${d.status === "resolved" ? "selected" : ""}>${t("resolved")}</option>
+                  </select>
+                </div>
+                <div class="ms-field"><label class="ms-field-label">Severity</label>
+                  <select class="ms-select" data-if="severity" ${!isEnv || !canWrite ? "disabled" : ""}>
+                    <option value="warning" ${d.severity === "warning" ? "selected" : ""}>${t("warning")}</option>
+                    <option value="critical" ${d.severity === "critical" ? "selected" : ""}>${t("critical")}</option>
+                  </select>
+                </div>
+              </div>`
+            }
+            <div class="ms-field">
+              <label class="ms-field-label">${t("message")}</label>
+              <input name="message" class="ms-input" data-if="message" value="${esc(d.message)}" placeholder="e.g. Rack A04 inlet temperature spike" ${!isEnv || !canWrite ? "disabled" : ""}>
+            </div>
+            <div class="ms-field">
+              <label class="ms-field-label">${t("comment")}</label>
+              <textarea name="comment" rows="3" class="ms-textarea" data-if="comment" placeholder="Root cause / resolution notes" ${!isEnv || !canWrite ? "disabled" : ""}>${esc(d.comment || "")}</textarea>
+            </div>
+          </form>
+        `,
+        footerHtml: `
+          ${!state.inspIsNew ? `<button type="button" class="ms-btn ms-btn-sm" id="arIncFocus3d">🎯 ${t("focus_3d")}</button>` : ""}
+          ${!state.inspIsNew && isEnv && canWrite ? `<button type="button" class="ms-btn ms-btn-sm ms-btn-danger" id="arIncDelBtn" style="margin-right:auto;">🗑️ ${t("del")}</button>` : ""}
+          <button type="button" class="ms-btn" id="arCancelIncBtn">${t("cancel")}</button>
+          ${isEnv && canWrite ? `<button type="button" class="ms-btn ms-btn-primary" id="arSaveIncBtn">💾 ${t("save")}</button>` : ""}
+        `,
+        onClose: () => { state.inspKind = null; state.inspDirty = false; },
+      });
+
+      dock.bodyEl.querySelectorAll("[data-if]").forEach((inp) => {
+        const sync = () => { state.inspDraft[inp.dataset.if] = inp.value; state.inspDirty = true; };
+        inp.addEventListener("input", sync);
+        inp.addEventListener("change", sync);
+      });
+      dock.bodyEl.querySelectorAll("[data-insp-st]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          try {
+            await UI.apiFetch(`/api/v1/alerts/incidents/${encodeURIComponent(d.id)}`, { method: "PATCH", body: { status: btn.dataset.inspSt } });
+            dock.close();
+            UI.toast(t("saved_ok"), { type: "ok" });
+            await loadAll();
+          } catch (err) {
+            UI.toast(err.message, { type: "error" });
+          }
+        });
+      });
+
+      dock.footEl.querySelector("#arIncFocus3d")?.addEventListener("click", () => focusObjectIn3D(d));
+      dock.footEl.querySelector("#arCancelIncBtn")?.addEventListener("click", () => dock.close());
+      dock.footEl.querySelector("#arSaveIncBtn")?.addEventListener("click", async () => {
+        if (!String(d.message || "").trim()) { UI.toast("Message is required", { type: "error" }); return; }
+        try {
+          if (state.inspIsNew) {
+            await UI.apiFetch("/api/v1/alerts/incidents", {
+              method: "POST",
+              body: {
+                sensor_id: d.sensor_id,
+                metric_type: d.metric_type,
+                severity: d.severity,
+                reading_value: Number(d.reading_value || 0),
+                threshold_value: Number(d.threshold_value || 0),
+                message: d.message.trim(),
+                comment: d.comment || "",
+              },
+            });
+          } else {
+            await UI.apiFetch(`/api/v1/alerts/incidents/${encodeURIComponent(d.id)}`, {
+              method: "PATCH",
+              body: { status: d.status, severity: d.severity, message: d.message.trim(), comment: d.comment || "" },
+            });
+          }
+          dock.close();
+          UI.toast(t("saved_ok"), { type: "ok" });
+          await loadAll();
+        } catch (err) {
+          UI.toast(err.message, { type: "error" });
+        }
+      });
+      dock.footEl.querySelector("#arIncDelBtn")?.addEventListener("click", async () => {
+        const ok = await UI.confirm({ title: "Delete Incident", message: `Delete incident "${d.message}"?`, confirmLabel: t("del"), danger: true });
+        if (!ok) return;
+        try {
+          await UI.apiFetch(`/api/v1/alerts/incidents/${encodeURIComponent(d.id)}`, { method: "DELETE" });
+          dock.close();
+          UI.toast(t("deleted_ok"), { type: "ok" });
+          await loadAll();
+        } catch (err) {
+          UI.toast(err.message, { type: "error" });
+        }
+      });
+    }
+
+    // ── Workspace Render ────────────────────────────────────────────────────
 
     function renderKpis() {
       const s = state.summary;
@@ -422,698 +683,393 @@
           </div>
           <div class="ar-kpi">
             <div class="ar-kpi-label">🔔 ${t("kpi_inc")}</div>
-            <div class="ar-kpi-val" style="color:${activeTotal > 0 ? '#ef4444' : '#10b981'}">${activeTotal}</div>
+            <div class="ar-kpi-val" style="color:${activeTotal > 0 ? "var(--accent-danger)" : "var(--accent-green)"}">${activeTotal}</div>
             <div class="ar-kpi-sub">${inc.enabled_rules || 0}/${inc.rule_count || 0} ${t("rules_enabled")} · ${inc.resolved || 0} ${t("resolved")}</div>
           </div>
         </div>
       `;
     }
 
-    function renderRuleForm(rule = null) {
-      const isEdit = Boolean(rule);
-      const r = rule || {
-        name: "",
-        enabled: true,
-        target_scope: "all_sensors",
-        metric_type: "temperature",
-        operator: "gt",
-        warning_threshold: 27,
-        critical_threshold: 30,
-        cooldown_minutes: 15,
-        notify_webhook_url: "",
-        description: "",
-      };
-      return `
-        <form id="arRuleForm" class="ar-card" data-rule-id="${isEdit ? esc(r.id) : ""}">
-          <h3 style="margin:0 0 12px 0; font-size:1rem; color:var(--accent-cyan);">
-            ${isEdit ? `✏️ ${t("edit")}: ${esc(r.name)}` : t("new_rule")}
-          </h3>
-          <div class="ar-form-grid">
-            <div class="ar-field">
-              <label>${t("rule_name")}</label>
-              <input name="name" required value="${esc(r.name)}" placeholder="e.g. Hot Aisle Overheat">
-            </div>
-            <div class="ar-field">
-              <label>${t("scope")}</label>
-              <select name="target_scope">
-                <option value="all_sensors" ${r.target_scope === "all_sensors" ? "selected" : ""}>All Sensors</option>
-                <option value="sensor" ${r.target_scope === "sensor" ? "selected" : ""}>Specific Sensor</option>
-                <option value="rack_power" ${r.target_scope === "rack_power" ? "selected" : ""}>Rack Power</option>
-                <option value="security" ${r.target_scope === "security" ? "selected" : ""}>Security</option>
-              </select>
-            </div>
-            <div class="ar-field">
-              <label>${t("metric")}</label>
-              <select name="metric_type">
-                <option value="temperature" ${r.metric_type === "temperature" ? "selected" : ""}>Temperature (°C)</option>
-                <option value="humidity" ${r.metric_type === "humidity" ? "selected" : ""}>Humidity (%RH)</option>
-                <option value="power_kw" ${r.metric_type === "power_kw" ? "selected" : ""}>Power (kW)</option>
-                <option value="rack_power_pct" ${r.metric_type === "rack_power_pct" ? "selected" : ""}>Rack Power (%)</option>
-              </select>
-            </div>
-            <div class="ar-field">
-              <label>${t("operator")}</label>
-              <select name="operator">
-                <option value="gt" ${r.operator === "gt" ? "selected" : ""}>&gt; (Greater than)</option>
-                <option value="gte" ${r.operator === "gte" ? "selected" : ""}>&gt;= (Greater or equal)</option>
-                <option value="lt" ${r.operator === "lt" ? "selected" : ""}>&lt; (Less than)</option>
-                <option value="lte" ${r.operator === "lte" ? "selected" : ""}>&lt;= (Less or equal)</option>
-              </select>
-            </div>
-            <div class="ar-field">
-              <label>${t("warn_th")}</label>
-              <input type="number" step="0.1" name="warning_threshold" value="${r.warning_threshold != null ? r.warning_threshold : ""}">
-            </div>
-            <div class="ar-field">
-              <label>${t("crit_th")}</label>
-              <input type="number" step="0.1" name="critical_threshold" required value="${r.critical_threshold}">
-            </div>
-            <div class="ar-field">
-              <label>${t("cooldown")}</label>
-              <input type="number" min="1" max="1440" name="cooldown_minutes" required value="${r.cooldown_minutes || 15}">
-            </div>
-            <div class="ar-field">
-              <label>${t("webhook")}</label>
-              <input type="url" name="notify_webhook_url" value="${esc(r.notify_webhook_url || "")}" placeholder="https://...">
-            </div>
-          </div>
-          <div class="ar-field" style="margin-bottom:12px;">
-            <label>${t("description")}</label>
-            <input name="description" value="${esc(r.description || "")}" placeholder="Optional operational guidance">
-          </div>
-          <div class="ar-actions">
-            <button type="submit" class="btn btn-primary btn-sm">💾 ${t("save")}</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="arCancelRuleBtn">${t("cancel")}</button>
-          </div>
-        </form>
-      `;
+    function renderRulesTable(host) {
+      const filtered = state.rules.filter((r) => !state.rulesTable.metricFilter || r.metric_type === state.rulesTable.metricFilter);
+      const selCount = state.rulesTable.selectedIds.size;
+      const bulkHtml =
+        canWrite && selCount > 0
+          ? `
+            <button type="button" class="ms-btn ms-btn-sm" data-bulk-rule="enable">✓ ${t("enable")} (${selCount})</button>
+            <button type="button" class="ms-btn ms-btn-sm" data-bulk-rule="disable">⏸ ${t("disable")}</button>
+            <button type="button" class="ms-btn ms-btn-sm ms-btn-danger" data-bulk-rule="delete">🗑️ ${t("del")}</button>
+          `
+          : "";
+
+      UI.renderDataTable(host, {
+        rows: filtered,
+        rowKey: (r) => r.id,
+        selectable: canWrite,
+        selectedIds: state.rulesTable.selectedIds,
+        searchQuery: state.rulesTable.searchQuery,
+        sortKey: state.rulesTable.sortKey,
+        sortDir: state.rulesTable.sortDir,
+        page: state.rulesTable.page,
+        pageSize: 20,
+        searchPlaceholder: isId ? "Cari aturan ambang batas..." : "Search threshold rules...",
+        toolbarExtraHtml: `
+          ${bulkHtml}
+          <select class="ms-select" id="arMetricFilter" style="width:auto;min-height:32px;padding:4px 8px;font-size:12.5px;">
+            <option value="">Metric: All</option>
+            <option value="temperature" ${state.rulesTable.metricFilter === "temperature" ? "selected" : ""}>Temperature</option>
+            <option value="humidity" ${state.rulesTable.metricFilter === "humidity" ? "selected" : ""}>Humidity</option>
+            <option value="power_kw" ${state.rulesTable.metricFilter === "power_kw" ? "selected" : ""}>Power (kW)</option>
+            <option value="rack_power_pct" ${state.rulesTable.metricFilter === "rack_power_pct" ? "selected" : ""}>Rack Power (%)</option>
+          </select>
+        `,
+        columns: [
+          {
+            key: "name",
+            label: t("rule_name"),
+            sortable: true,
+            searchValue: (r) => `${r.name} ${r.description || ""} ${r.metric_type} ${r.target_scope}`,
+            render: (r) => `
+              <div><strong>${esc(r.name)}</strong></div>
+              ${r.description ? `<div style="font-size:11.5px;color:var(--text-muted);">${esc(r.description)}</div>` : ""}
+            `,
+          },
+          {
+            key: "metric_type",
+            label: t("metric"),
+            sortable: true,
+            render: (r) => `<span class="ms-badge ms-badge-cyan">${esc(r.metric_type)}</span> <span style="font-size:11.5px;color:var(--text-muted);">${esc(r.target_scope)}</span>`,
+          },
+          {
+            key: "critical_threshold",
+            label: "Thresholds",
+            render: (r) => `
+              ${r.warning_threshold != null ? `<span class="ms-badge ms-badge-amber">⚠ ${opLabel[r.operator] || r.operator} ${r.warning_threshold}</span> ` : ""}
+              <span class="ms-badge ms-badge-red">🚨 ${opLabel[r.operator] || r.operator} ${r.critical_threshold}</span>
+            `,
+          },
+          { key: "cooldown_minutes", label: "Cooldown", render: (r) => `<span class="ms-code">${r.cooldown_minutes}m</span>` },
+          {
+            key: "enabled",
+            label: "Status",
+            sortable: true,
+            render: (r) => `<span class="ms-badge ${r.enabled ? "ms-badge-green" : "ms-badge-muted"}">${r.enabled ? t("enabled") : t("disabled")}</span>`,
+          },
+          {
+            key: "_act",
+            label: "",
+            render: (r) =>
+              canWrite
+                ? `<div style="display:flex;gap:5px;justify-content:flex-end;">
+                    <button type="button" class="ms-btn ms-btn-sm" data-toggle-rule="${esc(r.id)}" data-next="${r.enabled ? "0" : "1"}">${r.enabled ? t("disable") : t("enable")}</button>
+                    <button type="button" class="ms-btn ms-btn-sm" data-edit-rule="${esc(r.id)}">${t("edit")}</button>
+                  </div>`
+                : `<button type="button" class="ms-btn ms-btn-sm" data-edit-rule="${esc(r.id)}">Info</button>`,
+          },
+        ],
+        onRowClick: (r) => openRuleInspector(r),
+        onStateChange: (p) => { Object.assign(state.rulesTable, p); render(); },
+      });
+
+      host.querySelector("#arMetricFilter")?.addEventListener("change", (e) => {
+        state.rulesTable.metricFilter = e.target.value;
+        state.rulesTable.page = 1;
+        render();
+      });
+      host.querySelectorAll("[data-bulk-rule]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const action = btn.dataset.bulkRule;
+          const ids = [...state.rulesTable.selectedIds];
+          if (action === "delete") {
+            const ok = await UI.confirm({ title: "Bulk Delete Rules", message: `Delete ${ids.length} selected rule(s)?`, confirmLabel: t("del"), danger: true });
+            if (!ok) return;
+          }
+          try {
+            await UI.apiFetch("/api/v1/alerts/rules/bulk", { method: "POST", body: { action, rule_ids: ids } });
+            state.rulesTable.selectedIds.clear();
+            UI.toast(t("saved_ok"), { type: "ok" });
+            await loadAll();
+          } catch (err) {
+            UI.toast(err.message, { type: "error" });
+          }
+        });
+      });
+      host.querySelectorAll("[data-toggle-rule]").forEach((btn) => {
+        btn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          try {
+            await UI.apiFetch(`/api/v1/alerts/rules/${encodeURIComponent(btn.dataset.toggleRule)}`, {
+              method: "PATCH",
+              body: { enabled: btn.dataset.next === "1" },
+            });
+            await loadAll();
+          } catch (err) {
+            UI.toast(err.message, { type: "error" });
+          }
+        });
+      });
+      host.querySelectorAll("[data-edit-rule]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const r = state.rules.find((x) => x.id === btn.dataset.editRule);
+          if (r) openRuleInspector(r);
+        });
+      });
     }
 
-    function renderRulesTab() {
-      const opLabel = { gt: ">", gte: "≥", lt: "<", lte: "≤" };
-      const editingRule = state.editingRuleId
-        ? state.rules.find((r) => r.id === state.editingRuleId)
-        : null;
+    function renderIncidentsTable(host) {
+      const filtered = state.incidents.filter((i) => {
+        if (state.incTable.statusFilter && i.status !== state.incTable.statusFilter) return false;
+        if (state.incTable.severityFilter && i.severity !== state.incTable.severityFilter) return false;
+        return true;
+      });
+      const envSelected = [...state.incTable.selectedIds].filter((id) => {
+        const row = state.incidents.find((x) => x.id === id);
+        return row && row.source === "environment";
+      });
+      const bulkHtml =
+        canWrite && envSelected.length > 0
+          ? `
+            <button type="button" class="ms-btn ms-btn-sm" data-bulk-inc="acknowledge">✓ ${t("ack")} (${envSelected.length})</button>
+            <button type="button" class="ms-btn ms-btn-sm ms-btn-primary" data-bulk-inc="resolve">✔ ${t("resolve")}</button>
+            <button type="button" class="ms-btn ms-btn-sm ms-btn-danger" data-bulk-inc="delete">🗑️ ${t("del")}</button>
+          `
+          : "";
 
-      const rows = state.rules.length
-        ? state.rules
-            .map(
-              (r) => `
-          <tr>
-            <td>
-              <strong>${esc(r.name)}</strong>
-              ${r.description ? `<div style="font-size:0.76rem;color:var(--text-muted);">${esc(r.description)}</div>` : ""}
-            </td>
-            <td><span class="ar-badge ar-badge-info">${esc(r.metric_type)}</span> <span style="font-size:0.78rem;color:var(--text-muted);">${esc(r.target_scope)}</span></td>
-            <td>
-              ${r.warning_threshold != null ? `<span class="ar-badge ar-badge-warn">⚠ ${opLabel[r.operator] || r.operator} ${r.warning_threshold}</span> ` : ""}
-              <span class="ar-badge ar-badge-crit">🚨 ${opLabel[r.operator] || r.operator} ${r.critical_threshold}</span>
-            </td>
-            <td>${r.cooldown_minutes}m</td>
-            <td>
-              <span class="ar-badge ${r.enabled ? "ar-badge-ok" : "ar-badge-muted"}">
-                ${r.enabled ? t("enabled") : t("disabled")}
-              </span>
-            </td>
-            <td>
-              ${
-                canWrite
-                  ? `<div class="ar-actions">
-                      <button class="btn btn-secondary btn-sm ar-toggle-rule" data-id="${esc(r.id)}" data-enabled="${r.enabled ? "1" : "0"}">${r.enabled ? t("disable") : t("enable")}</button>
-                      <button class="btn btn-secondary btn-sm ar-edit-rule" data-id="${esc(r.id)}">✏️ ${t("edit")}</button>
-                      <button class="btn btn-danger btn-sm ar-del-rule" data-id="${esc(r.id)}">🗑️</button>
-                    </div>`
-                  : "—"
-              }
-            </td>
-          </tr>`
-            )
-            .join("")
-        : `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:20px;">${t("no_rules")}</td></tr>`;
+      UI.renderDataTable(host, {
+        rows: filtered,
+        rowKey: (i) => i.id,
+        selectable: canWrite,
+        selectedIds: state.incTable.selectedIds,
+        searchQuery: state.incTable.searchQuery,
+        sortKey: state.incTable.sortKey,
+        sortDir: state.incTable.sortDir,
+        page: state.incTable.page,
+        pageSize: 20,
+        searchPlaceholder: isId ? "Cari insiden, sensor, pesan..." : "Search incidents, sensors, messages...",
+        toolbarExtraHtml: `
+          ${bulkHtml}
+          <select class="ms-select" id="arStatusFilter" style="width:auto;min-height:32px;padding:4px 8px;font-size:12.5px;">
+            <option value="">Status: All</option>
+            <option value="active" ${state.incTable.statusFilter === "active" ? "selected" : ""}>${t("active")}</option>
+            <option value="acknowledged" ${state.incTable.statusFilter === "acknowledged" ? "selected" : ""}>${t("acknowledged")}</option>
+            <option value="resolved" ${state.incTable.statusFilter === "resolved" ? "selected" : ""}>${t("resolved")}</option>
+          </select>
+          <select class="ms-select" id="arSevFilter" style="width:auto;min-height:32px;padding:4px 8px;font-size:12.5px;">
+            <option value="">Severity: All</option>
+            <option value="warning" ${state.incTable.severityFilter === "warning" ? "selected" : ""}>${t("warning")}</option>
+            <option value="critical" ${state.incTable.severityFilter === "critical" ? "selected" : ""}>${t("critical")}</option>
+          </select>
+          ${canWrite ? `<button type="button" class="ms-btn ms-btn-sm ms-btn-primary" id="arNewIncBtn">+ ${t("log_incident")}</button>` : ""}
+        `,
+        columns: [
+          {
+            key: "created_at",
+            label: "Time",
+            sortable: true,
+            render: (i) => `<span class="ms-code" style="font-size:11.5px;color:var(--text-muted);">${i.created_at ? esc(new Date(i.created_at).toLocaleString()) : "—"}</span>`,
+          },
+          {
+            key: "sensor_name",
+            label: "Target",
+            sortable: true,
+            searchValue: (i) => `${i.sensor_name} ${i.message} ${i.metric_type} ${i.source}`,
+            render: (i) => `
+              <div><strong>${esc(i.sensor_name)}</strong> <span class="ms-badge ${i.source === "security" ? "ms-badge-red" : "ms-badge-cyan"}">${esc(i.source)}</span></div>
+              <div style="font-size:12px;color:var(--text-muted);">${esc(i.message)}</div>
+            `,
+          },
+          {
+            key: "severity",
+            label: "Severity",
+            sortable: true,
+            render: (i) => `<span class="ms-badge ${i.severity === "critical" ? "ms-badge-red" : "ms-badge-amber"}">${esc(i.severity)}</span>`,
+          },
+          {
+            key: "status",
+            label: "Status",
+            sortable: true,
+            render: (i) => `<span class="ms-badge ${i.status === "resolved" ? "ms-badge-green" : i.status === "acknowledged" ? "ms-badge-cyan" : "ms-badge-red"}">${esc(i.status)}</span>`,
+          },
+          {
+            key: "_act",
+            label: "",
+            render: (i) => `
+              <div style="display:flex;gap:5px;justify-content:flex-end;">
+                <button type="button" class="ms-btn ms-btn-sm" data-focus-inc="${esc(i.id)}" title="Focus offending object in 3D scene">🎯 3D</button>
+                ${
+                  i.source === "environment" && canWrite && i.status !== "resolved"
+                    ? `<button type="button" class="ms-btn ms-btn-sm ms-btn-primary ar-inc-status" data-id="${esc(i.id)}" data-status="resolved">✔ ${t("resolve")}</button>`
+                    : ""
+                }
+                <button type="button" class="ms-btn ms-btn-sm" data-edit-inc="${esc(i.id)}">${canWrite && i.source === "environment" ? t("edit") : "Info"}</button>
+              </div>`,
+          },
+        ],
+        onRowClick: (i) => openIncidentInspector(i),
+        onStateChange: (p) => { Object.assign(state.incTable, p); render(); },
+      });
 
-      return `
-        ${canWrite ? `<div class="ar-actions" style="margin-bottom:12px;">
-          <button class="btn btn-primary btn-sm" id="arNewRuleBtn">${t("new_rule")}</button>
-          <button class="btn btn-secondary btn-sm" id="arEvalRulesBtn">⚡ ${t("evaluate_now")}</button>
-        </div>` : ""}
-        ${state.showRuleForm || editingRule ? renderRuleForm(editingRule) : ""}
-        <div class="ar-card ar-table-wrap">
-          <table class="ar-table">
-            <thead>
-              <tr>
-                <th>${t("rule_name")}</th>
-                <th>${t("metric")} / ${t("scope")}</th>
-                <th>${t("warn_th")} / ${t("crit_th")}</th>
-                <th>${t("cooldown")}</th>
-                <th>${t("filter_status")}</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>${rows}</tbody>
-          </table>
-        </div>
-      `;
-    }
-
-    function renderIncidentForm() {
-      const sensorOpts = state.sensors.length
-        ? state.sensors.map((s) => `<option value="${esc(s.id)}">${esc(s.name)} (${esc(s.identifier)})</option>`).join("")
-        : `<option value="">No sensors available</option>`;
-      return `
-        <form id="arIncidentForm" class="ar-card">
-          <h3 style="margin:0 0 12px 0; font-size:1rem; color:var(--accent-cyan);">${t("log_incident")}</h3>
-          <div class="ar-form-grid">
-            <div class="ar-field">
-              <label>${t("sensor")}</label>
-              <select name="sensor_id" required>${sensorOpts}</select>
-            </div>
-            <div class="ar-field">
-              <label>${t("metric")}</label>
-              <select name="metric_type">
-                <option value="temperature">Temperature</option>
-                <option value="humidity">Humidity</option>
-                <option value="power_kw">Power (kW)</option>
-              </select>
-            </div>
-            <div class="ar-field">
-              <label>${t("filter_severity")}</label>
-              <select name="severity">
-                <option value="warning">${t("warning")}</option>
-                <option value="critical">${t("critical")}</option>
-              </select>
-            </div>
-            <div class="ar-field">
-              <label>${t("reading")}</label>
-              <input type="number" step="0.1" name="reading_value" required value="32.5">
-            </div>
-            <div class="ar-field">
-              <label>${t("threshold")}</label>
-              <input type="number" step="0.1" name="threshold_value" required value="30.0">
-            </div>
-          </div>
-          <div class="ar-form-grid">
-            <div class="ar-field">
-              <label>${t("message")}</label>
-              <input name="message" required placeholder="Manual operator incident report">
-            </div>
-            <div class="ar-field">
-              <label>${t("comment")}</label>
-              <input name="comment" placeholder="Optional investigation notes">
-            </div>
-          </div>
-          <div class="ar-actions">
-            <button type="submit" class="btn btn-primary btn-sm">💾 ${t("save")}</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="arCancelIncBtn">${t("cancel")}</button>
-          </div>
-        </form>
-      `;
-    }
-
-    function renderEditIncidentForm(inc) {
-      return `
-        <form id="arEditIncidentForm" class="ar-card" data-inc-id="${esc(inc.id)}">
-          <h3 style="margin:0 0 12px 0; font-size:1rem; color:var(--accent-cyan);">✏️ ${t("edit")}: ${esc(inc.sensor_name)}</h3>
-          <div class="ar-form-grid">
-            <div class="ar-field">
-              <label>${t("filter_status")}</label>
-              <select name="status">
-                <option value="active" ${inc.status === "active" ? "selected" : ""}>${t("active")}</option>
-                <option value="acknowledged" ${inc.status === "acknowledged" ? "selected" : ""}>${t("acknowledged")}</option>
-                <option value="resolved" ${inc.status === "resolved" ? "selected" : ""}>${t("resolved")}</option>
-              </select>
-            </div>
-            <div class="ar-field">
-              <label>${t("filter_severity")}</label>
-              <select name="severity">
-                <option value="warning" ${inc.severity === "warning" ? "selected" : ""}>${t("warning")}</option>
-                <option value="critical" ${inc.severity === "critical" ? "selected" : ""}>${t("critical")}</option>
-              </select>
-            </div>
-            <div class="ar-field">
-              <label>${t("message")}</label>
-              <input name="message" required value="${esc(inc.message)}">
-            </div>
-            <div class="ar-field">
-              <label>${t("comment")}</label>
-              <input name="comment" value="${esc(inc.comment || "")}">
-            </div>
-          </div>
-          <div class="ar-actions">
-            <button type="submit" class="btn btn-primary btn-sm">💾 ${t("save")}</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="arCancelEditIncBtn">${t("cancel")}</button>
-          </div>
-        </form>
-      `;
-    }
-
-    function renderIncidentsTab() {
-      const editingInc = state.editingIncidentId
-        ? state.incidents.find((i) => i.id === state.editingIncidentId && i.source === "environment")
-        : null;
-
-      const rows = state.incidents.length
-        ? state.incidents
-            .map((inc) => {
-              const sevCls = inc.severity === "critical" ? "ar-badge-crit" : "ar-badge-warn";
-              const stCls =
-                inc.status === "resolved"
-                  ? "ar-badge-ok"
-                  : inc.status === "acknowledged"
-                  ? "ar-badge-info"
-                  : "ar-badge-crit";
-              const isEnv = inc.source === "environment";
-              const ts = inc.created_at ? inc.created_at.replace("T", " ").slice(0, 19) : "—";
-              return `
-                <tr>
-                  <td style="white-space:nowrap;font-size:0.78rem;color:var(--text-muted);">${esc(ts)}</td>
-                  <td>
-                    <span class="ar-badge ${isEnv ? "ar-badge-info" : "ar-badge-warn"}">${isEnv ? t("env_source") : t("security_source")}</span>
-                    <strong style="margin-left:4px;">${esc(inc.sensor_name)}</strong>
-                    <div style="font-size:0.76rem;color:var(--text-muted);">${esc(inc.metric_type)}${inc.reading_value != null ? ` · ${inc.reading_value} (th: ${inc.threshold_value})` : ""}</div>
-                  </td>
-                  <td><span class="ar-badge ${sevCls}">${esc(inc.severity.toUpperCase())}</span></td>
-                  <td><span class="ar-badge ${stCls}">${esc(inc.status)}</span></td>
-                  <td>
-                    <div>${esc(inc.message)}</div>
-                    ${inc.comment ? `<div style="font-size:0.76rem;color:var(--text-muted);margin-top:2px;">💬 ${esc(inc.comment)}</div>` : ""}
-                  </td>
-                  <td>
-                    ${
-                      isEnv && canWrite
-                        ? `<div class="ar-actions">
-                            ${inc.status === "active" ? `<button class="btn btn-secondary btn-sm ar-inc-status" data-id="${esc(inc.id)}" data-status="acknowledged">✓ ${t("ack")}</button>` : ""}
-                            ${inc.status !== "resolved" ? `<button class="btn btn-primary btn-sm ar-inc-status" data-id="${esc(inc.id)}" data-status="resolved">✓ ${t("resolve")}</button>` : ""}
-                            <button class="btn btn-secondary btn-sm ar-edit-inc" data-id="${esc(inc.id)}">✏️</button>
-                            <button class="btn btn-danger btn-sm ar-del-inc" data-id="${esc(inc.id)}">🗑️</button>
-                          </div>`
-                        : !isEnv
-                        ? `<a href="/security" class="btn btn-secondary btn-sm">${t("open_security")}</a>`
-                        : "—"
-                    }
-                  </td>
-                </tr>
-              `;
-            })
-            .join("")
-        : `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:20px;">${t("no_incidents")}</td></tr>`;
-
-      return `
-        <div class="ar-actions" style="justify-content:space-between; margin-bottom:12px;">
-          <div class="ar-actions">
-            <select id="arFilterStatus" style="padding:6px 10px;border-radius:8px;border:1px solid var(--border-color);background:var(--bg-surface);color:var(--text-main);">
-              <option value="" ${!state.statusFilter ? "selected" : ""}>${t("filter_status")}: ${t("all")}</option>
-              <option value="active" ${state.statusFilter === "active" ? "selected" : ""}>${t("active")}</option>
-              <option value="acknowledged" ${state.statusFilter === "acknowledged" ? "selected" : ""}>${t("acknowledged")}</option>
-              <option value="resolved" ${state.statusFilter === "resolved" ? "selected" : ""}>${t("resolved")}</option>
-            </select>
-            <select id="arFilterSeverity" style="padding:6px 10px;border-radius:8px;border:1px solid var(--border-color);background:var(--bg-surface);color:var(--text-main);">
-              <option value="" ${!state.severityFilter ? "selected" : ""}>${t("filter_severity")}: ${t("all")}</option>
-              <option value="critical" ${state.severityFilter === "critical" ? "selected" : ""}>${t("critical")}</option>
-              <option value="warning" ${state.severityFilter === "warning" ? "selected" : ""}>${t("warning")}</option>
-            </select>
-          </div>
-          ${canWrite ? `<div class="ar-actions">
-            <button class="btn btn-primary btn-sm" id="arNewIncBtn">${t("log_incident")}</button>
-            <button class="btn btn-secondary btn-sm" id="arEvalFromIncBtn">⚡ ${t("evaluate_now")}</button>
-          </div>` : ""}
-        </div>
-        ${state.showIncidentForm ? renderIncidentForm() : ""}
-        ${editingInc ? renderEditIncidentForm(editingInc) : ""}
-        <div class="ar-card ar-table-wrap">
-          <table class="ar-table">
-            <thead>
-              <tr>
-                <th>Time</th>
-                <th>Source / Metric</th>
-                <th>${t("filter_severity")}</th>
-                <th>${t("filter_status")}</th>
-                <th>${t("message")}</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>${rows}</tbody>
-          </table>
-        </div>
-      `;
+      host.querySelector("#arStatusFilter")?.addEventListener("change", (e) => { state.incTable.statusFilter = e.target.value; state.incTable.page = 1; render(); });
+      host.querySelector("#arSevFilter")?.addEventListener("change", (e) => { state.incTable.severityFilter = e.target.value; state.incTable.page = 1; render(); });
+      host.querySelector("#arNewIncBtn")?.addEventListener("click", () => openIncidentInspector(null));
+      host.querySelectorAll("[data-bulk-inc]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const action = btn.dataset.bulkInc;
+          if (action === "delete") {
+            const ok = await UI.confirm({ title: "Bulk Delete Incidents", message: `Delete ${envSelected.length} selected incident(s)?`, confirmLabel: t("del"), danger: true });
+            if (!ok) return;
+          }
+          try {
+            await UI.apiFetch("/api/v1/alerts/incidents/bulk", { method: "POST", body: { action, incident_ids: envSelected } });
+            state.incTable.selectedIds.clear();
+            UI.toast(t("saved_ok"), { type: "ok" });
+            await loadAll();
+          } catch (err) {
+            UI.toast(err.message, { type: "error" });
+          }
+        });
+      });
+      host.querySelectorAll(".ar-inc-status").forEach((btn) => {
+        btn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          try {
+            await UI.apiFetch(`/api/v1/alerts/incidents/${encodeURIComponent(btn.dataset.id)}`, { method: "PATCH", body: { status: btn.dataset.status } });
+            UI.toast(t("saved_ok"), { type: "ok" });
+            await loadAll();
+          } catch (err) {
+            UI.toast(err.message, { type: "error" });
+          }
+        });
+      });
+      host.querySelectorAll("[data-focus-inc]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const inc = state.incidents.find((x) => x.id === btn.dataset.focusInc);
+          if (inc) focusObjectIn3D(inc);
+        });
+      });
+      host.querySelectorAll("[data-edit-inc]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const inc = state.incidents.find((x) => x.id === btn.dataset.editInc);
+          if (inc) openIncidentInspector(inc);
+        });
+      });
     }
 
     function renderReportsTab() {
-      const s = state.summary;
-      if (!s) return `<div class="ar-card">Loading report summary...</div>`;
+      const s = state.summary || {};
       const env = s.environment || {};
       const inf = s.infrastructure || {};
       const sec = s.security || {};
       const inc = s.incidents || {};
-
-      const sensorRows = (env.sensors || []).length
-        ? env.sensors
-            .map(
-              (sn) => `
-          <tr>
-            <td><strong>${esc(sn.name)}</strong></td>
-            <td style="color:var(--text-muted);">${esc(sn.identifier)}</td>
-            <td>${sn.temp_c != null ? `${sn.temp_c} °C` : "—"}</td>
-            <td>${sn.humidity_pct != null ? `${sn.humidity_pct}%` : "—"}</td>
-            <td><span class="ar-badge ${sn.status === "online" ? "ar-badge-ok" : "ar-badge-muted"}">${esc(sn.status)}</span></td>
-          </tr>`
-            )
-            .join("")
-        : `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:14px;">No sensors registered.</td></tr>`;
-
       return `
-        <div class="ar-card" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">
+        <div class="ms-card" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
           <div>
-            <strong style="font-size:1rem;">📊 DCIM Executive &amp; SLA Report</strong>
-            <div style="font-size:0.78rem;color:var(--text-muted);">Generated: ${esc((s.generated_at || "").replace("T", " ").slice(0, 19))} UTC</div>
+            <strong>📊 ${t("tab_reports")}</strong>
+            <div style="font-size:12px;color:var(--text-muted);">${s.generated_at ? new Date(s.generated_at).toLocaleString() : ""}</div>
           </div>
-          <div class="ar-actions">
-            <a id="arExportCsvBtn" class="btn btn-primary btn-sm" href="/api/v1/alerts/reports/export?format=csv">⬇ ${t("export_csv")}</a>
-            <a id="arExportJsonBtn" class="btn btn-secondary btn-sm" href="/api/v1/alerts/reports/export?format=json">⬇ ${t("export_json")}</a>
-            <a id="arExportHtmlBtn" class="btn btn-secondary btn-sm" href="/api/v1/alerts/reports/export?format=html" target="_blank" rel="noopener">🖨️ ${t("export_html")}</a>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <a id="arExportCsvBtn" class="ms-btn ms-btn-sm ms-btn-primary" style="text-decoration:none;" href="/api/v1/alerts/reports/export?format=csv" download="server_monits_report.csv">⬇ ${t("export_csv")}</a>
+            <a id="arExportJsonBtn" class="ms-btn ms-btn-sm" style="text-decoration:none;" href="/api/v1/alerts/reports/export?format=json" download="server_monits_report.json">⬇ ${t("export_json")}</a>
+            <a id="arExportHtmlBtn" class="ms-btn ms-btn-sm" style="text-decoration:none;" href="/api/v1/alerts/reports/export?format=html" target="_blank" rel="noopener">🖨️ ${t("export_html")}</a>
           </div>
         </div>
-
         <div class="ar-grid-2">
-          <div class="ar-card">
-            <h3 style="margin:0 0 10px 0; font-size:0.95rem; color:var(--accent-cyan);">🗄️ ${t("infra_summary")}</h3>
-            <table class="ar-table">
-              <tbody>
-                <tr><td>Total Racks</td><td><strong>${inf.rack_count || 0}</strong></td></tr>
-                <tr><td>Mounted Hardware Devices</td><td><strong>${inf.mounted_devices || 0}</strong></td></tr>
-                <tr><td>U-Space Utilization</td><td><strong>${inf.u_used || 0} / ${inf.u_total || 0} U (${inf.u_utilization_pct || 0}%)</strong></td></tr>
-                <tr><td>Total Rack Power Budget</td><td><strong>${inf.total_power_w || 0} W</strong></td></tr>
-                <tr><td>Structured Cables</td><td><strong>${inf.structured_cables || 0}</strong></td></tr>
-              </tbody>
-            </table>
+          <div class="ms-card">
+            <div class="ms-section-title">🌡️ ${t("env_summary")}</div>
+            <div style="font-size:13px;color:var(--text-muted);line-height:1.8;">
+              Sensors: <strong style="color:var(--text-main);">${env.sensor_count || 0}</strong><br>
+              Avg Temp: <strong style="color:var(--text-main);">${env.avg_temp_c != null ? `${env.avg_temp_c} °C` : "—"}</strong>
+              (Min ${env.min_temp_c ?? "—"} / Max ${env.max_temp_c ?? "—"})<br>
+              Avg Humidity: <strong style="color:var(--text-main);">${env.avg_humidity_pct != null ? `${env.avg_humidity_pct}%` : "—"}</strong>
+            </div>
           </div>
-          <div class="ar-card">
-            <h3 style="margin:0 0 10px 0; font-size:0.95rem; color:var(--accent-cyan);">🛡️ ${t("sec_summary")} &amp; ${t("inc_summary")}</h3>
-            <table class="ar-table">
-              <tbody>
-                <tr><td>Security Devices (CCTV / Doors / Sensors)</td><td><strong>${sec.device_count || 0}</strong> (${sec.cctv_count || 0} / ${sec.door_access_count || 0} / ${sec.sensor_count || 0})</td></tr>
-                <tr><td>Active Security Alerts</td><td><strong>${sec.active_security_alerts || 0}</strong></td></tr>
-                <tr><td>Threshold Rules Enabled</td><td><strong>${inc.enabled_rules || 0} / ${inc.rule_count || 0}</strong></td></tr>
-                <tr><td>Incidents (Active / Ack / Resolved)</td><td><strong>${inc.active || 0} / ${inc.acknowledged || 0} / ${inc.resolved || 0}</strong></td></tr>
-              </tbody>
-            </table>
+          <div class="ms-card">
+            <div class="ms-section-title">🗄️ ${t("infra_summary")}</div>
+            <div style="font-size:13px;color:var(--text-muted);line-height:1.8;">
+              Racks: <strong style="color:var(--text-main);">${inf.rack_count || 0}</strong> · Mounted Devices: <strong style="color:var(--text-main);">${inf.rack_device_count || 0}</strong><br>
+              U-Space Used: <strong style="color:var(--text-main);">${inf.used_u || 0} / ${inf.total_u || 0}U (${inf.u_utilization_pct || 0}%)</strong><br>
+              Total Power: <strong style="color:var(--text-main);">${inf.total_power_w || 0} W</strong> · Cables: <strong style="color:var(--text-main);">${inf.structured_cables || 0}</strong>
+            </div>
           </div>
-        </div>
-
-        <div class="ar-card ar-table-wrap">
-          <h3 style="margin:0 0 10px 0; font-size:0.95rem; color:var(--accent-cyan);">🌡️ ${t("env_summary")}</h3>
-          <table class="ar-table">
-            <thead>
-              <tr><th>Name</th><th>Identifier</th><th>Temp</th><th>Humidity</th><th>Status</th></tr>
-            </thead>
-            <tbody>${sensorRows}</tbody>
-          </table>
+          <div class="ms-card">
+            <div class="ms-section-title">🛡️ ${t("sec_summary")}</div>
+            <div style="font-size:13px;color:var(--text-muted);line-height:1.8;">
+              Devices: <strong style="color:var(--text-main);">${sec.device_count || 0}</strong> · CCTV: <strong style="color:var(--text-main);">${sec.cctv_count || 0}</strong> · Access: <strong style="color:var(--text-main);">${sec.door_access_count || 0}</strong><br>
+              Active Security Alerts: <strong style="color:${(sec.active_security_alerts || 0) > 0 ? "var(--accent-danger)" : "var(--accent-green)"};">${sec.active_security_alerts || 0}</strong>
+            </div>
+          </div>
+          <div class="ms-card">
+            <div class="ms-section-title">🔔 ${t("inc_summary")}</div>
+            <div style="font-size:13px;color:var(--text-muted);line-height:1.8;">
+              Rules Active: <strong style="color:var(--text-main);">${inc.enabled_rules || 0} / ${inc.rule_count || 0}</strong><br>
+              Active: <strong style="color:var(--accent-danger);">${inc.active || 0}</strong> · Acknowledged: <strong style="color:var(--accent-cyan);">${inc.acknowledged || 0}</strong> · Resolved: <strong style="color:var(--accent-green);">${inc.resolved || 0}</strong>
+            </div>
+          </div>
         </div>
       `;
-    }
-
-    function bindEvents() {
-      root.querySelectorAll(".ar-tab-btn").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          state.tab = btn.dataset.tab;
-          state.showRuleForm = false;
-          state.editingRuleId = null;
-          state.showIncidentForm = false;
-          state.editingIncidentId = null;
-          render();
-        });
-      });
-
-      const newRuleBtn = root.querySelector("#arNewRuleBtn");
-      if (newRuleBtn) {
-        newRuleBtn.addEventListener("click", () => {
-          state.editingRuleId = null;
-          state.showRuleForm = !state.showRuleForm;
-          render();
-        });
-      }
-
-      const cancelRuleBtn = root.querySelector("#arCancelRuleBtn");
-      if (cancelRuleBtn) {
-        cancelRuleBtn.addEventListener("click", () => {
-          state.showRuleForm = false;
-          state.editingRuleId = null;
-          render();
-        });
-      }
-
-      const ruleForm = root.querySelector("#arRuleForm");
-      if (ruleForm) {
-        ruleForm.addEventListener("submit", async (e) => {
-          e.preventDefault();
-          const fd = new FormData(ruleForm);
-          const ruleId = ruleForm.dataset.ruleId;
-          const warnRaw = fd.get("warning_threshold");
-          const payload = {
-            name: String(fd.get("name") || "").trim(),
-            target_scope: String(fd.get("target_scope") || "all_sensors"),
-            metric_type: String(fd.get("metric_type") || "temperature"),
-            operator: String(fd.get("operator") || "gt"),
-            warning_threshold: warnRaw !== "" && warnRaw != null ? parseFloat(warnRaw) : null,
-            critical_threshold: parseFloat(fd.get("critical_threshold")),
-            cooldown_minutes: parseInt(fd.get("cooldown_minutes"), 10) || 15,
-            notify_webhook_url: String(fd.get("notify_webhook_url") || "").trim(),
-            description: String(fd.get("description") || "").trim(),
-          };
-          try {
-            await apiJson(ruleId ? `/api/v1/alerts/rules/${ruleId}` : "/api/v1/alerts/rules", {
-              method: ruleId ? "PATCH" : "POST",
-              headers: csrfHeaders(true),
-              body: JSON.stringify(payload),
-            });
-            state.showRuleForm = false;
-            state.editingRuleId = null;
-            toast(t("saved_ok"));
-            await loadAll();
-          } catch (err) {
-            toast(err.message, true);
-          }
-        });
-      }
-
-      root.querySelectorAll(".ar-toggle-rule").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          const id = btn.dataset.id;
-          const nextEnabled = btn.dataset.enabled !== "1";
-          try {
-            await apiJson(`/api/v1/alerts/rules/${id}`, {
-              method: "PATCH",
-              headers: csrfHeaders(true),
-              body: JSON.stringify({ enabled: nextEnabled }),
-            });
-            toast(t("saved_ok"));
-            await loadAll();
-          } catch (err) {
-            toast(err.message, true);
-          }
-        });
-      });
-
-      root.querySelectorAll(".ar-edit-rule").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          state.showRuleForm = false;
-          state.editingRuleId = btn.dataset.id;
-          render();
-        });
-      });
-
-      root.querySelectorAll(".ar-del-rule").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          if (!confirm(t("confirm_del_rule"))) return;
-          try {
-            await apiJson(`/api/v1/alerts/rules/${btn.dataset.id}`, {
-              method: "DELETE",
-              headers: csrfHeaders(false),
-            });
-            toast(t("deleted_ok"));
-            await loadAll();
-          } catch (err) {
-            toast(err.message, true);
-          }
-        });
-      });
-
-      const runEvaluate = async () => {
-        try {
-          const res = await apiJson("/api/v1/alerts/evaluate", {
-            method: "POST",
-            headers: csrfHeaders(false),
-          });
-          toast(`${t("eval_done")}: ${res.triggered} ${t("triggered")}`);
-          await loadAll();
-        } catch (err) {
-          toast(err.message, true);
-        }
-      };
-      const evalBtn = root.querySelector("#arEvalRulesBtn");
-      if (evalBtn) evalBtn.addEventListener("click", runEvaluate);
-      const evalIncBtn = root.querySelector("#arEvalFromIncBtn");
-      if (evalIncBtn) evalIncBtn.addEventListener("click", runEvaluate);
-
-      const filterStatus = root.querySelector("#arFilterStatus");
-      if (filterStatus) {
-        filterStatus.addEventListener("change", () => {
-          state.statusFilter = filterStatus.value;
-          loadAll();
-        });
-      }
-      const filterSeverity = root.querySelector("#arFilterSeverity");
-      if (filterSeverity) {
-        filterSeverity.addEventListener("change", () => {
-          state.severityFilter = filterSeverity.value;
-          loadAll();
-        });
-      }
-
-      const newIncBtn = root.querySelector("#arNewIncBtn");
-      if (newIncBtn) {
-        newIncBtn.addEventListener("click", () => {
-          state.editingIncidentId = null;
-          state.showIncidentForm = !state.showIncidentForm;
-          render();
-        });
-      }
-      const cancelIncBtn = root.querySelector("#arCancelIncBtn");
-      if (cancelIncBtn) {
-        cancelIncBtn.addEventListener("click", () => {
-          state.showIncidentForm = false;
-          render();
-        });
-      }
-
-      const incForm = root.querySelector("#arIncidentForm");
-      if (incForm) {
-        incForm.addEventListener("submit", async (e) => {
-          e.preventDefault();
-          const fd = new FormData(incForm);
-          const payload = {
-            sensor_id: String(fd.get("sensor_id") || ""),
-            metric_type: String(fd.get("metric_type") || "temperature"),
-            severity: String(fd.get("severity") || "warning"),
-            reading_value: parseFloat(fd.get("reading_value")) || 0,
-            threshold_value: parseFloat(fd.get("threshold_value")) || 0,
-            message: String(fd.get("message") || "").trim(),
-            comment: String(fd.get("comment") || "").trim(),
-          };
-          try {
-            await apiJson("/api/v1/alerts/incidents", {
-              method: "POST",
-              headers: csrfHeaders(true),
-              body: JSON.stringify(payload),
-            });
-            state.showIncidentForm = false;
-            toast(t("saved_ok"));
-            await loadAll();
-          } catch (err) {
-            toast(err.message, true);
-          }
-        });
-      }
-
-      const editIncForm = root.querySelector("#arEditIncidentForm");
-      if (editIncForm) {
-        editIncForm.addEventListener("submit", async (e) => {
-          e.preventDefault();
-          const fd = new FormData(editIncForm);
-          const id = editIncForm.dataset.incId;
-          try {
-            await apiJson(`/api/v1/alerts/incidents/${id}`, {
-              method: "PATCH",
-              headers: csrfHeaders(true),
-              body: JSON.stringify({
-                status: String(fd.get("status") || "active"),
-                severity: String(fd.get("severity") || "warning"),
-                message: String(fd.get("message") || "").trim(),
-                comment: String(fd.get("comment") || "").trim(),
-              }),
-            });
-            state.editingIncidentId = null;
-            toast(t("saved_ok"));
-            await loadAll();
-          } catch (err) {
-            toast(err.message, true);
-          }
-        });
-      }
-      const cancelEditIncBtn = root.querySelector("#arCancelEditIncBtn");
-      if (cancelEditIncBtn) {
-        cancelEditIncBtn.addEventListener("click", () => {
-          state.editingIncidentId = null;
-          render();
-        });
-      }
-
-      root.querySelectorAll(".ar-inc-status").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          try {
-            await apiJson(`/api/v1/alerts/incidents/${btn.dataset.id}`, {
-              method: "PATCH",
-              headers: csrfHeaders(true),
-              body: JSON.stringify({ status: btn.dataset.status }),
-            });
-            toast(t("saved_ok"));
-            await loadAll();
-          } catch (err) {
-            toast(err.message, true);
-          }
-        });
-      });
-
-      root.querySelectorAll(".ar-edit-inc").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          state.showIncidentForm = false;
-          state.editingIncidentId = btn.dataset.id;
-          render();
-        });
-      });
-
-      root.querySelectorAll(".ar-del-inc").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          if (!confirm(t("confirm_del_inc"))) return;
-          try {
-            await apiJson(`/api/v1/alerts/incidents/${btn.dataset.id}`, {
-              method: "DELETE",
-              headers: csrfHeaders(false),
-            });
-            toast(t("deleted_ok"));
-            await loadAll();
-          } catch (err) {
-            toast(err.message, true);
-          }
-        });
-      });
     }
 
     function render() {
-      const bodyHtml =
-        state.tab === "rules"
-          ? renderRulesTab()
-          : state.tab === "incidents"
-          ? renderIncidentsTab()
-          : renderReportsTab();
-
+      const activeCount = state.incidents.filter((i) => i.status === "active").length;
       root.innerHTML = `
-        ${renderKpis()}
-        <div class="ar-tabs">
-          <div class="ar-tab-group" role="tablist">
-            <button class="ar-tab-btn ${state.tab === "rules" ? "active" : ""}" data-tab="rules">⚙️ ${t("tab_rules")} (${state.rules.length})</button>
-            <button class="ar-tab-btn ${state.tab === "incidents" ? "active" : ""}" data-tab="incidents">🚨 ${t("tab_incidents")} (${state.incidents.length})</button>
-            <button class="ar-tab-btn ${state.tab === "reports" ? "active" : ""}" data-tab="reports">📊 ${t("tab_reports")}</button>
+        <div class="ms-page-head">
+          <div>
+            <h2 class="ms-page-title">🔔 ${t("title")}</h2>
+            <p class="ms-page-sub">${t("subtitle")}</p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            ${canWrite ? `<button type="button" class="ms-btn ms-btn-sm" id="arEvalRulesBtn">⚡ ${t("evaluate_now")}</button>` : ""}
+            ${canWrite ? `<button type="button" class="ms-btn ms-btn-sm ms-btn-primary" id="arNewRuleBtn">+ ${t("new_rule")}</button>` : ""}
           </div>
         </div>
-        ${bodyHtml}
+        ${renderKpis()}
+        <div class="ms-tabs" style="margin-bottom:14px;">
+          <button type="button" class="ms-tab ${state.tab === "rules" ? "active" : ""}" data-tab="rules">📏 ${t("tab_rules")} (${state.rules.length})</button>
+          <button type="button" class="ms-tab ${state.tab === "incidents" ? "active" : ""}" data-tab="incidents">🕒 ${t("tab_incidents")} (${activeCount}/${state.incidents.length})</button>
+          <button type="button" class="ms-tab ${state.tab === "reports" ? "active" : ""}" data-tab="reports">📊 ${t("tab_reports")}</button>
+        </div>
+        <div id="arTabBody"></div>
       `;
-      bindEvents();
+
+      const tabBody = root.querySelector("#arTabBody");
+      if (state.tab === "rules") {
+        tabBody.innerHTML = `<div class="ms-card" id="arRulesHost"></div>`;
+        renderRulesTable(tabBody.querySelector("#arRulesHost"));
+      } else if (state.tab === "incidents") {
+        tabBody.innerHTML = `<div class="ms-card" id="arIncHost"></div>`;
+        renderIncidentsTable(tabBody.querySelector("#arIncHost"));
+      } else {
+        tabBody.innerHTML = renderReportsTab();
+      }
+
+      root.querySelectorAll("[data-tab]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.tab = btn.dataset.tab;
+          render();
+        });
+      });
+      root.querySelector("#arNewRuleBtn")?.addEventListener("click", () => openRuleInspector(null));
+      root.querySelector("#arEvalRulesBtn")?.addEventListener("click", async () => {
+        try {
+          const res = await UI.apiFetch("/api/v1/alerts/evaluate", { method: "POST" });
+          UI.toast(`${t("eval_done")}: ${res.triggered} ${t("triggered")}`, { type: "ok" });
+          await loadAll();
+        } catch (err) {
+          UI.toast(err.message, { type: "error" });
+        }
+      });
     }
 
-    render();
     loadAll();
-
-    return { reload: loadAll, setTab: (tb) => { state.tab = tb; render(); } };
+    return {
+      reload: loadAll,
+      destroy: () => {
+        if (dock?.isOpen?.()) dock.close();
+      },
+    };
   }
 
   window.AlertsReportsUI = { mount };
