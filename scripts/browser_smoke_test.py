@@ -177,16 +177,38 @@ def run_smoke_test():
             page.fill("#loginPassword", TEST_ADMIN_PASS)
             page.click("#btnLogin")
 
-            # 2. Wait for main UI & Integrated NeonPlan 3D v3.5.1 Header
-            print(">> [2/8] Loading 3D Facility Monitor & NeonPlan 3D v3.5.1 Header (/)...")
+            # 2. Wait for ONE Unified Application Shell (#monitsTopbar.ms-topbar)
+            print(">> [2/8] Loading Unified Single-Shell App & 3D Facility Monitor (/)...")
             page.wait_for_url(f"{BASE_URL}/", timeout=8000)
             page.wait_for_selector("neonplan3d-panel", timeout=10000)
-            page.locator("header.fp3d-header").wait_for(state="visible", timeout=10000)
+            page.locator("header#monitsTopbar.ms-topbar").wait_for(state="visible", timeout=10000)
+            # Mark SPA boot token on window so we can PROVE zero full-page reloads between views!
+            page.evaluate("() => { window.__monitsSpaBootId = 'boot-' + Math.random().toString(36).slice(2); }")
+            spa_boot_id = page.evaluate("() => window.__monitsSpaBootId")
 
-            header_count = page.locator("header.fp3d-header").count()
-            if header_count != 1:
-                raise RuntimeError(f"Expected 1 integrated .fp3d-header, found {header_count}")
-            print("  ✓ NeonPlan 3D v3.5.1 .fp3d-header is VISIBLE and fully integrated with Server_Monits controls.")
+            topbar_check = page.evaluate("""() => {
+                const bar = document.querySelector('header#monitsTopbar.ms-topbar');
+                const innerHdr = document.querySelector('neonplan3d-panel')?.shadowRoot?.querySelector('header.fp3d-header');
+                const innerVis = innerHdr ? getComputedStyle(innerHdr).display !== 'none' : false;
+                const oldAppHdr = document.querySelector('header.fp3d-app-header');
+                const fontFam = getComputedStyle(document.body).fontFamily || '';
+                return {
+                    count: document.querySelectorAll('header#monitsTopbar.ms-topbar').length,
+                    height: bar ? Math.round(bar.getBoundingClientRect().height) : 0,
+                    innerHdrVisible: innerVis,
+                    hasOldAppHdr: !!oldAppHdr,
+                    fontFamily: fontFam
+                };
+            }""")
+            if topbar_check["count"] != 1 or topbar_check["innerHdrVisible"] or topbar_check["hasOldAppHdr"]:
+                raise RuntimeError(f"Expected strictly ONE unified #monitsTopbar (inner & old headers removed), got: {topbar_check}")
+            if page.locator("#btnExtMode").count() != 0:
+                raise RuntimeError("Third-party #btnExtMode (Extensions) button must NOT exist in topbar!")
+            if topbar_check["height"] > 56:
+                raise RuntimeError(f"Expected single-row 52px topbar, got {topbar_check['height']}px")
+            if "times" in topbar_check["fontFamily"].lower() or "serif" in topbar_check["fontFamily"].lower().replace("sans-serif", ""):
+                raise RuntimeError(f"Unexpected serif fallback font on body: {topbar_check['fontFamily']}")
+            print(f"  ✓ Unified single-row #monitsTopbar ({topbar_check['height']}px, sans-serif) active; internal & legacy shells suppressed.")
 
             # 3. Assert NO German words & NO Home Assistant text
             print(">> [3/8] Verifying language purity (No German words, No Home Assistant references)...")
@@ -210,30 +232,37 @@ def run_smoke_test():
             }""", timeout=15000)
             print("  ✓ NeonPlan 3D v3.5.1 Three.js 3D canvas active and rendering.")
 
-            # Verify Editor-only buttons are hidden in 3D View and header is single-row
+            # Verify Save pill is hidden in 3D View and topbar stays single-row (52px)
             view_header_check = page.evaluate("""() => {
-                const p = document.querySelector('neonplan3d-panel');
-                const sr = p?.shadowRoot;
-                const hdr = sr?.querySelector('.fp3d-header');
+                const bar = document.querySelector('#monitsTopbar');
+                const saveBtn = document.querySelector('#btnSavePlan');
                 return {
-                    hasSave: !!sr?.querySelector('#btnSavePlan'),
-                    hasDb: !!sr?.querySelector('#btnVirtualDb'),
-                    hasCables: !!sr?.querySelector('#btnCablesMgr'),
-                    hdrHeight: hdr ? Math.round(hdr.getBoundingClientRect().height) : 0
+                    saveVisible: saveBtn ? getComputedStyle(saveBtn).display !== 'none' : false,
+                    hdrHeight: bar ? Math.round(bar.getBoundingClientRect().height) : 0
                 };
             }""")
-            if view_header_check["hasSave"] or view_header_check["hasDb"] or view_header_check["hasCables"]:
-                raise RuntimeError(f"Save / DB Sensors / 3D Cables must be hidden in 3D view, got: {view_header_check}")
-            if view_header_check["hdrHeight"] > 68:
-                raise RuntimeError(f"Expected single-row 3D header (<=68px), got {view_header_check['hdrHeight']}px")
-            print(f"  ✓ 3D View header is single-row ({view_header_check['hdrHeight']}px) & Editor-only buttons are hidden.")
+            if view_header_check["saveVisible"]:
+                raise RuntimeError(f"Save button must be hidden in 3D view, got: {view_header_check}")
+            if view_header_check["hdrHeight"] > 56:
+                raise RuntimeError(f"Expected single-row topbar (<=56px), got {view_header_check['hdrHeight']}px")
+            print(f"  ✓ 3D View topbar is single-row ({view_header_check['hdrHeight']}px) & contextual Save hidden.")
 
-            # 5. Test Placing New Temperature & Humidity Sensor at Specific Place + Virtual Lights (in Editor mode)
-            print(">> [5/8] Testing Adding & Placing New Temp/Humidity Sensor at Specific Place (X=4.2m, Z=3.1m, Y=1.6m)...")
+            # 5. Test Placing New Temperature & Humidity Sensor via Unified Dock (#monitsDock, NOT floating overlay!)
+            print(">> [5/8] Testing Sensors & Lights in Unified Dock (#monitsDock) + Placing Sensor at (X=4.2m, Z=3.1m, Y=1.6m)...")
             page.locator("#btnEditMode").click()
             page.wait_for_timeout(400)
+            page.locator("#btnModulesMenu").click()
             page.locator("#btnVirtualDb").click()
-            page.wait_for_selector("#drawerDevices.open", timeout=5000)
+            page.wait_for_selector("#monitsDock.open", timeout=5000)
+            dock_check = page.evaluate("""() => {
+                const dock = document.getElementById('monitsDock');
+                const titleFont = getComputedStyle(dock).fontFamily || '';
+                const hasPin = !!dock.querySelector('#msDockPinBtn');
+                const hasCollapse = !!dock.querySelector('#msDockCollapseBtn');
+                return { open: dock.classList.contains('open'), hasPin, hasCollapse, titleFont };
+            }""")
+            if not dock_check["open"] or not dock_check["hasPin"] or not dock_check["hasCollapse"]:
+                raise RuntimeError(f"Sensors module must open in unified #monitsDock with Pin & Collapse: {dock_check}")
 
             page.fill("#newSensorName", "Cold Aisle Rack B09")
             page.fill("#newSensorX", "4.2")
@@ -445,7 +474,7 @@ def run_smoke_test():
             # Verify Tasks 1, 2, 3: Wi-Fi Survey Band/Channel CRUD, Floating AP dropdown with Band/Channel, duplicate legend (a) REMOVED & replaced with Channel/WiFi dropdown while main Neon3D legend remains
             print(">> [5b/8] Verifying Wi-Fi Survey Band/Channel, AP Dropdown, Single Legend & Channel Filter...")
             page.evaluate("() => window.toggleMonitsDrawer('wifi')")
-            page.wait_for_selector("#drawerWifiSurvey.open", timeout=5000)
+            page.wait_for_selector("#monitsDock.open", timeout=5000)
             page.fill("#newWifiSsid", "AP-Lobby-Main")
             page.fill("#newWifiRssi", "-44")
             page.select_option("#newWifiBand", "5GHz")
@@ -508,8 +537,9 @@ def run_smoke_test():
             print(">> [6/8] Testing 3D Cabling (Custom Color, Tray Snapping, Rack Endpoints & 2D Polylines)...")
             page.locator("#btnEditMode").click()
             page.wait_for_timeout(400)
+            page.locator("#btnModulesMenu").click()
             page.locator("#btnCablesMgr").click()
-            page.wait_for_selector("#drawerCables.open", timeout=5000)
+            page.wait_for_selector("#monitsDock.open", timeout=5000)
             # First place an overhead cable tray, then place a custom-colored fiber cable snapped to it
             page.select_option("#cableTypeSelect", "tray")
             page.select_option("#cableZoneSelect", "ceiling")
@@ -570,29 +600,52 @@ def run_smoke_test():
             page.wait_for_timeout(600)
             print("  ✓ Modified 3D building in Editor and saved via 💾 Save button.")
 
-            # 8. Navigate to /admin/users, /admin/settings, /admin/audit to verify unified .fp3d-app-header layout, theme persistence & DB persistence!
-            print(">> [8/8] Verifying unified header & Light/Dark theme persistence on /admin/users, /admin/settings, /admin/audit...")
+            # 8. Navigate via SPA (NO full reload!) to /admin/users, /admin/settings, /admin/audit, /security, /racks!
+            print(">> [8/8] Verifying ONE Shell (zero reloads!), Light/Dark theme persistence & responsive viewports...")
+            page.locator("#btnAdminMenu").click()
             page.locator("#btnNavUsers").click()
             page.wait_for_url(f"{BASE_URL}/admin/users", timeout=8000)
-            if page.locator("header.fp3d-app-header").count() != 1:
-                raise RuntimeError("Expected unified .fp3d-app-header on /admin/users")
+            page.wait_for_selector("#msUsersTableHost", timeout=8000)
+            if page.evaluate("() => window.__monitsSpaBootId") != spa_boot_id:
+                raise RuntimeError("Navigating to /admin/users caused a full page reload instead of staying in unified SPA shell!")
+            if page.locator("header#monitsTopbar.ms-topbar").count() != 1:
+                raise RuntimeError("Expected unified #monitsTopbar on /admin/users")
             if page.evaluate("() => document.documentElement.dataset.theme") != "light":
                 raise RuntimeError("Expected Light theme to persist on /admin/users!")
-            page.goto(f"{BASE_URL}/admin/settings")
-            if page.locator("header.fp3d-app-header").count() != 1:
-                raise RuntimeError("Expected unified .fp3d-app-header on /admin/settings")
-            if page.evaluate("() => document.documentElement.dataset.theme") != "light":
-                raise RuntimeError("Expected Light theme to persist on /admin/settings!")
-            page.goto(f"{BASE_URL}/admin/audit")
-            if page.locator("header.fp3d-app-header").count() != 1:
-                raise RuntimeError("Expected unified .fp3d-app-header on /admin/audit")
-            if page.evaluate("() => document.documentElement.dataset.theme") != "light":
-                raise RuntimeError("Expected Light theme to persist on /admin/audit!")
-            # Verify Phase 6 Security Console (/security): CCTV Wall snapshots, Door Access, Motion/Contact, Alert Overlay & Light/Dark themes
-            page.goto(f"{BASE_URL}/security")
+
+            page.locator("#btnAdminMenu").click()
+            page.locator("#btnNavSettings").click()
+            page.wait_for_url(f"{BASE_URL}/admin/settings", timeout=8000)
+            page.wait_for_selector("#msSettingsBody", timeout=8000)
+            page.wait_for_selector("#msDataSourcesCard #msAddDsBtn", timeout=8000)
+            if page.evaluate("() => window.__monitsSpaBootId") != spa_boot_id:
+                raise RuntimeError("Navigating to /admin/settings caused a full page reload!")
+
+            page.locator("#btnAdminMenu").click()
+            page.locator("#btnNavAudit").click()
+            page.wait_for_url(f"{BASE_URL}/admin/audit", timeout=8000)
+            page.wait_for_selector("#msAuditTableHost", timeout=8000)
+            if page.evaluate("() => window.__monitsSpaBootId") != spa_boot_id:
+                raise RuntimeError("Navigating to /admin/audit caused a full page reload!")
+
+            # Verify browser Back/Forward works without reloading shell
+            page.go_back()
+            page.wait_for_url(f"{BASE_URL}/admin/settings", timeout=5000)
+            page.go_forward()
+            page.wait_for_url(f"{BASE_URL}/admin/audit", timeout=5000)
+            if page.evaluate("() => window.__monitsSpaBootId") != spa_boot_id:
+                raise RuntimeError("Browser Back/Forward caused a full page reload!")
+            print("  ✓ Zero-reload SPA routing + Browser Back/Forward verified across /admin/users, /admin/settings, /admin/audit!")
+
+            # Verify Phase 6 Security Console (/security) inside the SAME shell
+            page.locator("#btnModulesMenu").click()
+            page.locator("#btnSecurityMgr").click()
+            page.wait_for_url(f"{BASE_URL}/security", timeout=8000)
             page.wait_for_selector("#securityAppRoot .sec-shell", timeout=8000)
-            if page.locator("header.fp3d-app-header").count() != 1:
-                raise RuntimeError("Expected unified .fp3d-app-header on /security")
+            if page.evaluate("() => window.__monitsSpaBootId") != spa_boot_id:
+                raise RuntimeError("Navigating to /security caused a full page reload!")
+            if page.locator("header#monitsTopbar.ms-topbar").count() != 1:
+                raise RuntimeError("Expected unified #monitsTopbar on /security")
             if page.evaluate("() => document.documentElement.dataset.theme") != "light":
                 raise RuntimeError("Expected Light theme to persist on /security!")
             page.wait_for_function("() => { const imgs = Array.from(document.querySelectorAll('.sec-cam-frame img')); return imgs.length >= 2 && imgs.every(i => i.complete && i.naturalWidth > 0); }", timeout=8000)
@@ -610,11 +663,16 @@ def run_smoke_test():
             page.fill("#secEdFov", "95")
             page.click("#secSubmitEdit")
             page.wait_for_function("() => (document.querySelector('#securityAppRoot')?.innerText || '').includes('CCTV Main Lobby Frigate')", timeout=6000)
-            print("  ✓ Phase 6 Security Console (/security) verified: CCTV Wall live snapshots, Edit CRUD, Door Access, Motion/Contact, Alert trigger/ack & unified header!")
-            page.goto(f"{BASE_URL}/racks")
+            print("  ✓ Phase 6 Security Console (/security) verified inside ONE unified shell (zero reload)!")
+
+            page.locator("#btnModulesMenu").click()
+            page.locator("#btnRacksMgr").click()
+            page.wait_for_url(f"{BASE_URL}/racks", timeout=8000)
             page.wait_for_selector("#racksAppRoot .rk-shell", timeout=8000)
-            if page.locator("header.fp3d-app-header").count() != 1:
-                raise RuntimeError("Expected unified .fp3d-app-header on /racks")
+            if page.evaluate("() => window.__monitsSpaBootId") != spa_boot_id:
+                raise RuntimeError("Navigating to /racks caused a full page reload!")
+            if page.locator("header#monitsTopbar.ms-topbar").count() != 1:
+                raise RuntimeError("Expected unified #monitsTopbar on /racks")
             if page.evaluate("() => document.documentElement.dataset.theme") != "light":
                 raise RuntimeError("Expected Light theme to persist on /racks!")
             # Create a 48U rack via Racks tab, then switch to Devices (Brand/Category/A-Z) and mount a real hardware device
@@ -883,16 +941,18 @@ def run_smoke_test():
             }""")
             if dark_check["htmlTheme"] != "neon" or dark_check["panelTheme"] != "neon" or dark_check["v3dTheme"] != "neon":
                 raise RuntimeError(f"Dark theme restore failed on Neon3D: {dark_check}")
-            # Verify .fp3d-style-pick 3D style selector works and is NOT overwritten by theme sync interval!
+            # Verify .fp3d-style-pick 3D style selector in unified #monitsTopbar 3D Options popover works & holds!
+            page.locator("#btn3dOpts").click()
+            page.wait_for_selector("#ms3dOptsMenu.open", timeout=5000)
             style_pick_check = page.evaluate("""() => {
-                const panel = document.querySelector('neonplan3d-panel');
-                const sel = panel?.shadowRoot?.querySelector('.fp3d-style-pick select');
-                if (!sel) return { ok: false, reason: 'no .fp3d-style-pick select found' };
-                const targetVal = Array.from(sel.options).map(o => o.value).find(v => v && v !== 'neon' && v !== 'day') || 'cozy';
+                const sel = document.querySelector('#ms3dStyleSelect');
+                if (!sel) return { ok: false, reason: 'no #ms3dStyleSelect found' };
+                const targetVal = Array.from(sel.options).map(o => o.value).find(v => v && v !== 'neon' && v !== 'day') || 'house';
                 sel.value = targetVal;
                 sel.dispatchEvent(new Event('change', { bubbles: true }));
                 return { ok: true, targetVal };
             }""")
+            page.keyboard.press("Escape")
             page.wait_for_timeout(400)
             after_style = page.evaluate("""() => {
                 const panel = document.querySelector('neonplan3d-panel');
@@ -967,19 +1027,29 @@ def run_smoke_test():
                 raise RuntimeError(f"Device positions drifted after Backup/Export Import + reload! Got: {after_reload_pos}")
             print(f"  ✓ Full Backup Export/Restore & File Export/Import preserved EXACT device/sensor/rack coordinates across reload: {after_reload_pos}")
 
-            # Phase 7: Verify Unified Alerts, Threshold Rules CRUD, Incident Timeline & Executive Reports (/alerts)
-            print(">> [8/8] Verifying Phase 7 Alerts, Threshold Rules CRUD, Incidents & Exportable Reports (/alerts)...")
+            # Phase 7: Verify Unified Alerts (/alerts) via deep link + Responsive Viewports (phone/tablet/desktop/ultrawide)
+            print(">> [8/8] Verifying Phase 7 Alerts (/alerts) deep-link & responsive unified topbar...")
             page.goto(f"{BASE_URL}/alerts")
             page.wait_for_selector("#alertsAppRoot .ar-kpis", timeout=10000)
             page.wait_for_selector("#alertsAppRoot table.ar-table tbody tr", timeout=10000)
 
-            # Verify unified header & active Alerts link
+            # Verify unified header & active Alerts menu item
             alerts_nav_active = page.evaluate("""() => {
-                const a = document.querySelector('.fp3d-app-header a[href="/alerts"]');
-                return !!a && a.classList.contains('active');
+                const a = document.querySelector('#monitsTopbar a[data-route="/alerts"]');
+                const modBtn = document.querySelector('#btnModulesMenu');
+                return !!a && a.classList.contains('active') && !!modBtn && modBtn.classList.contains('active');
             }""")
             if not alerts_nav_active:
-                raise RuntimeError("Unified header missing active /alerts link on /alerts page!")
+                raise RuntimeError("Unified #monitsTopbar missing active /alerts route highlight!")
+
+            # Check single-row 52px topbar across Phone, Tablet, Desktop, and Ultrawide viewports
+            for vp_name, vp in [("phone", {"width": 390, "height": 844}), ("tablet", {"width": 768, "height": 1024}), ("ultrawide", {"width": 2560, "height": 1080}), ("desktop", {"width": 1600, "height": 900})]:
+                page.set_viewport_size(vp)
+                page.wait_for_timeout(120)
+                h = page.evaluate("() => Math.round(document.querySelector('#monitsTopbar').getBoundingClientRect().height)")
+                if h > 56:
+                    raise RuntimeError(f"Topbar wrapped on {vp_name} ({vp['width']}x{vp['height']}): height={h}px")
+            print("  ✓ Unified 52px single-row topbar verified across phone (390px), tablet (768px), desktop (1600px), and ultrawide (2560px)!")
 
             # Create a custom threshold rule via UI form
             page.click("#arNewRuleBtn")

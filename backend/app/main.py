@@ -20,14 +20,18 @@ from backend.app.core.config import settings
 from backend.app.core.csrf import validate_csrf_token, generate_csrf_token
 from backend.app.core.i18n import create_i18n_helper, load_translations
 from backend.app.core.rbac import SYSTEM_ROLES
-from backend.app.core.security import hash_password
+from backend.app.core.security import encrypt_secret, hash_password, hash_token
 from backend.app.db.base import Base
+from backend.app.db.models.auth_tokens import ApiToken
+from backend.app.db.models.data_source import DataSource
+from backend.app.db.models.security import SecurityDevice
 from backend.app.db.models.system_config import SystemConfig
 from backend.app.db.models.user import Role, User
 from backend.app.db.session import get_engine, test_database_connection
 
 logger = logging.getLogger("server_monits")
-logging.basicConfig(level=logging.INFO if not settings.DEBUG else logging.DEBUG)
+_log_lvl = getattr(logging, (settings.LOG_LEVEL or "INFO").upper(), logging.INFO)
+logging.basicConfig(level=logging.DEBUG if settings.DEBUG else _log_lvl)
 
 APP_DIR = Path(__file__).resolve().parent
 TEMPLATES_DIR = APP_DIR / "templates"
@@ -36,9 +40,85 @@ STATIC_DIR = APP_DIR / "static"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
 
+async def _seed_declarative_env_resources(session, admin_user: Optional[User] = None):
+    """Idempotently seed .env-defined data sources, cameras, and survey agent token."""
+    # 1. Data Sources (DATASOURCES_JSON / DATASOURCE_N_*)
+    env_sources = settings.get_env_datasources()
+    for ds_spec in env_sources:
+        name = str(ds_spec["name"]).strip()
+        stype = str(ds_spec["source_type"]).strip()
+        raw_cfg = dict(ds_spec.get("config") or {})
+        # Encrypt sensitive fields at rest with Fernet
+        enc_cfg = {}
+        for ck, cv in raw_cfg.items():
+            if any(s in ck.lower() for s in ("password", "token", "secret", "api_key")) and cv:
+                enc_cfg[ck] = encrypt_secret(str(cv))
+            else:
+                enc_cfg[ck] = cv
+
+        existing = (await session.execute(select(DataSource).where(DataSource.name == name))).scalar_one_or_none()
+        if existing is None:
+            session.add(DataSource(
+                name=name,
+                source_type=stype,
+                config=enc_cfg,
+                is_active=bool(ds_spec.get("is_active", True)),
+            ))
+        elif settings.DATASOURCES_FORCE_SYNC:
+            existing.source_type = stype
+            existing.config = enc_cfg
+            existing.is_active = bool(ds_spec.get("is_active", True))
+
+    # 2. CCTV Cameras (CAMERAS_JSON / CAMERA_N_*)
+    import re as _re
+    env_cams = settings.get_env_cameras()
+    for cam in env_cams:
+        name = str(cam["name"]).strip()
+        slug = _re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "camera"
+        entity_id = f"camera.{slug}"
+        existing = (await session.execute(
+            select(SecurityDevice).where((SecurityDevice.name == name) | (SecurityDevice.entity_id == entity_id))
+        )).scalar_one_or_none()
+        if existing is None:
+            session.add(SecurityDevice(
+                entity_id=entity_id,
+                name=name,
+                device_kind="cctv",
+                floor_id=cam.get("floor_id", "ground"),
+                pos_x=float(cam.get("pos_x", 2.0)),
+                pos_z=float(cam.get("pos_z", 2.0)),
+                pos_y=float(cam.get("pos_y", 2.8)),
+                rotation=float(cam.get("rotation", 0.0)),
+                fov_deg=float(cam.get("fov_deg", 85.0)),
+                reach_m=float(cam.get("reach_m", 7.5)),
+                stream_url=cam.get("stream_url", ""),
+                snapshot_url=cam.get("snapshot_url", ""),
+                cone_enabled=True,
+                state="recording",
+            ))
+        elif settings.CAMERAS_FORCE_SYNC:
+            existing.stream_url = cam.get("stream_url", existing.stream_url)
+            existing.snapshot_url = cam.get("snapshot_url", existing.snapshot_url)
+            existing.floor_id = cam.get("floor_id", existing.floor_id)
+            existing.pos_x = float(cam.get("pos_x", existing.pos_x))
+            existing.pos_z = float(cam.get("pos_z", existing.pos_z))
+
+    # 3. Survey Agent Bootstrap Token (SURVEY_AGENT_TOKEN)
+    if settings.SURVEY_AGENT_TOKEN and admin_user is not None:
+        thash = hash_token(settings.SURVEY_AGENT_TOKEN)
+        existing_tok = (await session.execute(select(ApiToken).where(ApiToken.token_hash == thash))).scalar_one_or_none()
+        if existing_tok is None:
+            session.add(ApiToken(
+                user_id=admin_user.id,
+                name="ENV Survey Agent Token",
+                token_hash=thash,
+                scopes=["sensors:read", "sensors:write"],
+            ))
+
+
 async def auto_initialize_from_env():
-    """Perform automatic headless setup if DATABASE_URL and ADMIN_PASSWORD are set in environment and DB uninitialized."""
-    if not settings.DATABASE_URL or not settings.ADMIN_PASSWORD:
+    """Perform zero-touch idempotent setup & env seeding when DATABASE_URL and ADMIN_PASSWORD are configured."""
+    if not settings.DATABASE_URL:
         return
 
     engine = get_engine()
@@ -55,11 +135,19 @@ async def auto_initialize_from_env():
 
         async with _session_factory() as session:
             initialized = await is_system_initialized(session)
+
+            # Even if already initialized, idempotently sync declarative env resources (never duplicates)
             if initialized:
+                admin_user = (await session.execute(select(User).where(User.username == settings.ADMIN_USERNAME))).scalar_one_or_none()
+                await _seed_declarative_env_resources(session, admin_user)
+                await session.commit()
                 return
 
-            logger.info("Auto-initializing platform from environment variables...")
-            # Seed roles
+            if not settings.ADMIN_PASSWORD:
+                return
+
+            logger.info("Zero-touch auto-initializing platform from .env variables...")
+            # Seed system roles
             for role_name, role_info in SYSTEM_ROLES.items():
                 res = await session.execute(select(Role).where(Role.name == role_name))
                 if not res.scalar_one_or_none():
@@ -71,7 +159,7 @@ async def auto_initialize_from_env():
                     ))
             await session.flush()
 
-            # Seed Admin
+            # Seed initial Admin
             admin_role = (await session.execute(select(Role).where(Role.name == "Admin"))).scalar_one()
             admin_user = (await session.execute(select(User).where(User.username == settings.ADMIN_USERNAME))).scalar_one_or_none()
             if not admin_user:
@@ -85,14 +173,35 @@ async def auto_initialize_from_env():
                 )
                 admin_user.roles.append(admin_role)
                 session.add(admin_user)
+                await session.flush()
 
-            # System Config
+            # Seed System Config defaults from .env
             cfgs = {
                 "is_initialized": "true",
                 "default_language": settings.DEFAULT_LANGUAGE,
                 "default_theme": settings.DEFAULT_THEME,
                 "telemetry_retention_days": str(settings.TELEMETRY_RETENTION_DAYS),
+                "audio_chime_enabled": "true" if settings.SOUND_ALERT_CHIME_ENABLED else "false",
+                "site_latitude": f"{settings.SITE_LATITUDE:.6f}",
+                "site_longitude": f"{settings.SITE_LONGITUDE:.6f}",
+                "go2rtc_url": settings.GO2RTC_API_URL,
             }
+            if settings.FRIGATE_USERNAME:
+                cfgs["go2rtc_username"] = settings.FRIGATE_USERNAME
+            if settings.FRIGATE_PASSWORD:
+                cfgs["go2rtc_password"] = encrypt_secret(settings.FRIGATE_PASSWORD)
+            if settings.FRIGATE_TOKEN:
+                cfgs["go2rtc_token"] = encrypt_secret(settings.FRIGATE_TOKEN)
+            if settings.MQTT_HOST:
+                cfgs["mqtt_host"] = settings.MQTT_HOST
+                cfgs["mqtt_port"] = str(settings.MQTT_PORT)
+                cfgs["mqtt_tls"] = "true" if settings.MQTT_TLS else "false"
+                cfgs["mqtt_client_id"] = settings.MQTT_CLIENT_ID
+                if settings.MQTT_USERNAME:
+                    cfgs["mqtt_username"] = settings.MQTT_USERNAME
+                if settings.MQTT_PASSWORD:
+                    cfgs["mqtt_password"] = encrypt_secret(settings.MQTT_PASSWORD)
+
             for k, v in cfgs.items():
                 existing = (await session.execute(select(SystemConfig).where(SystemConfig.key == k))).scalar_one_or_none()
                 if existing:
@@ -100,8 +209,9 @@ async def auto_initialize_from_env():
                 else:
                     session.add(SystemConfig(key=k, value=v))
 
+            await _seed_declarative_env_resources(session, admin_user)
             await session.commit()
-            logger.info("Auto-initialization completed successfully.")
+            logger.info("Zero-touch auto-initialization completed successfully.")
     except Exception as e:
         logger.warning(f"Auto-initialization check skipped or failed: {e}")
 
@@ -109,6 +219,14 @@ async def auto_initialize_from_env():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application startup & shutdown events."""
+    validation_errors = settings.validate_startup()
+    if validation_errors:
+        msg = "Configuration validation errors:\n  - " + "\n  - ".join(validation_errors)
+        if settings.STRICT_STARTUP_VALIDATION:
+            logger.error(msg)
+            raise RuntimeError(msg)
+        logger.warning(msg)
+
     load_translations()
     engine = get_engine()
     if engine is not None:
@@ -155,10 +273,10 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS
+# CORS (configured via CORS_ALLOW_ORIGINS in .env)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.cors_origins_list,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -286,6 +404,7 @@ def get_template_context(request: Request, current_user: Optional[User] = None) 
 
     return {
         "request": request,
+        "app_name": settings.APP_NAME,
         "current_user": current_user,
         "current_lang": user_lang,
         "current_theme": user_theme,
@@ -295,13 +414,12 @@ def get_template_context(request: Request, current_user: Optional[User] = None) 
     }
 
 
-@app.get("/", response_class=HTMLResponse)
-async def page_dashboard(
+async def _render_unified_shell(
     request: Request,
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    current_user: Optional[User],
+    initial_route: str,
 ):
-    """Main 3D floor plan dashboard."""
-    # Check if setup needed
+    """Render the ONE unified Server_Monits SPA shell for every authenticated workspace route."""
     from backend.app.db.session import _session_factory
     if _session_factory is not None:
         async with _session_factory() as session:
@@ -312,8 +430,27 @@ async def page_dashboard(
         return RedirectResponse(url="/login", status_code=302)
 
     ctx = get_template_context(request, current_user)
-    ctx["active_tab"] = "dashboard"
+    ctx["initial_route"] = initial_route
     return templates.TemplateResponse(request=request, name="app.html", context=ctx)
+
+
+@app.get("/", response_class=HTMLResponse)
+@app.get("/editor", response_class=HTMLResponse)
+@app.get("/sensors", response_class=HTMLResponse)
+@app.get("/cables", response_class=HTMLResponse)
+@app.get("/wifi", response_class=HTMLResponse)
+@app.get("/racks", response_class=HTMLResponse)
+@app.get("/security", response_class=HTMLResponse)
+@app.get("/alerts", response_class=HTMLResponse)
+@app.get("/admin/users", response_class=HTMLResponse)
+@app.get("/admin/settings", response_class=HTMLResponse)
+@app.get("/admin/audit", response_class=HTMLResponse)
+async def page_unified_shell(
+    request: Request,
+    current_user: Optional[User] = Depends(get_current_user_optional),
+):
+    """Unified single-shell entry point for all views, modules, and administration routes."""
+    return await _render_unified_shell(request, current_user, request.url.path)
 
 
 @app.get("/setup", response_class=HTMLResponse)
@@ -345,88 +482,4 @@ async def page_login(
     ctx = get_template_context(request, None)
     ctx["show_nav"] = False
     return templates.TemplateResponse(request=request, name="login.html", context=ctx)
-
-
-@app.get("/racks", response_class=HTMLResponse)
-async def page_racks(
-    request: Request,
-    current_user: Optional[User] = Depends(get_current_user_optional),
-):
-    """Unified native Racks & Elevation View page."""
-    if not current_user:
-        return RedirectResponse(url="/login", status_code=302)
-
-    ctx = get_template_context(request, current_user)
-    ctx["active_tab"] = "racks"
-    return templates.TemplateResponse(request=request, name="racks.html", context=ctx)
-
-
-@app.get("/security", response_class=HTMLResponse)
-async def page_security(
-    request: Request,
-    current_user: Optional[User] = Depends(get_current_user_optional),
-):
-    """Unified native Security Devices Console (CCTV Wall, Door Access, Motion/Contact, Alerts)."""
-    if not current_user:
-        return RedirectResponse(url="/login", status_code=302)
-
-    ctx = get_template_context(request, current_user)
-    ctx["active_tab"] = "security"
-    return templates.TemplateResponse(request=request, name="security.html", context=ctx)
-
-
-@app.get("/alerts", response_class=HTMLResponse)
-async def page_alerts(
-    request: Request,
-    current_user: Optional[User] = Depends(get_current_user_optional),
-):
-    """Unified native Alerting, Threshold Rules, Incident Timeline & Executive Reports page."""
-    if not current_user:
-        return RedirectResponse(url="/login", status_code=302)
-
-    ctx = get_template_context(request, current_user)
-    ctx["active_tab"] = "alerts"
-    return templates.TemplateResponse(request=request, name="alerts.html", context=ctx)
-
-
-@app.get("/admin/users", response_class=HTMLResponse)
-async def page_admin_users(
-    request: Request,
-    current_user: Optional[User] = Depends(get_current_user_optional),
-):
-    """Admin user management page."""
-    if not current_user:
-        return RedirectResponse(url="/login", status_code=302)
-
-    ctx = get_template_context(request, current_user)
-    ctx["active_tab"] = "users"
-    return templates.TemplateResponse(request=request, name="admin/users.html", context=ctx)
-
-
-@app.get("/admin/settings", response_class=HTMLResponse)
-async def page_admin_settings(
-    request: Request,
-    current_user: Optional[User] = Depends(get_current_user_optional),
-):
-    """Admin system settings page."""
-    if not current_user:
-        return RedirectResponse(url="/login", status_code=302)
-
-    ctx = get_template_context(request, current_user)
-    ctx["active_tab"] = "settings"
-    return templates.TemplateResponse(request=request, name="admin/settings.html", context=ctx)
-
-
-@app.get("/admin/audit", response_class=HTMLResponse)
-async def page_admin_audit(
-    request: Request,
-    current_user: Optional[User] = Depends(get_current_user_optional),
-):
-    """Audit logs page."""
-    if not current_user:
-        return RedirectResponse(url="/login", status_code=302)
-
-    ctx = get_template_context(request, current_user)
-    ctx["active_tab"] = "audit"
-    return templates.TemplateResponse(request=request, name="admin/audit.html", context=ctx)
 

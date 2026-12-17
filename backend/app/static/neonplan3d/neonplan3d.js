@@ -4758,217 +4758,17 @@ background:#0b1120f2;color:#e6f7ff;border:1px solid #37e0ff66;border-radius:12px
               .value=${i(t.mount_y??he(a,t))}
               @change=${l=>{let c=r(l.target.value)??NaN;Number.isFinite(c)&&c>=0&&this.editFurniture(e,d=>d.mount_y=Math.round(c*1e3)/1e3)}}
           /></label>
-          ${t.mount_y!=null?g`<button class="fp3d-chip" @click=${()=>this.editFurniture(e,l=>l.mount_y=null)}>${this.t("height_auto")}</button>`:y}`:y}`}turnFurniture(e){this._selFurniture&&this.editFurniture(this._selFurniture,t=>t.rotation=((t.rotation+e)%360+360)%360)}deleteFurniture(){let e=this._selFurniture,t=this.data.building;if(!e||!t)return;let n=structuredClone(t);for(let i of n.floors)i.furniture=i.furniture.filter(r=>r.id!==e);this.data.edit(n),this._selFurniture=null}rememberStartView(e=!1){let t=this.data.building;if(!t)return;let n=e?null:this.view3d()?.currentView();!e&&!n||this.data.edit({...t,settings:{...t.settings,start_view:n??null}})}openFunSettings(e="fun",t=null){this.setMode("editor");let n=0,i=()=>{let r=this.renderRoot.querySelector("fp3d-editor");r?.openSettings?r.openSettings(e,t):n++<60&&setTimeout(i,100)};this.updateComplete.then(i)}siteBuilding(){return this.watch.site(this.data)}showSite(){this.tt.active&&this.tt.stop(),this._site=!0,this._floorId=null,this._roomId=null,this._mode="view"}planBuildings(){return this.watch.all(this.data)}alertsElsewhere(){if(!this.hass||this.data.plans.length<2)return[];let e=Date.now();if(e-this.otherAlerts.at<2e3)return this.otherAlerts.list;let t=[];for(let[n,i]of this.watch.others)if(n!==this.data.planId)for(let r of ii(this.hass,i).alerts)t.push({plan:n,alert:r});return this.otherAlerts={at:e,list:t},t}alertCounts(){let e=new Map;for(let{plan:t}of this.alertsElsewhere())e.set(t,(e.get(t)??0)+1);return e}pickPlan(e){this._site&&(this._site=!1,this._floorId=null,this._roomId=null),e!==this.data.planId&&(this.tt.active&&this.tt.stop(),Y.set("plan",e),this._floorId=null,this._roomId=null,this.data.switchPlan(e))}showElsewhere(e,t){this.pendingRoom={plan:e,floorId:t.floorId,roomId:t.roomId},this.pickPlan(e)}view3d(){return this.renderRoot.querySelector("fp3d-view3d")}toggleTimeTravel(e=null){if(this.tt.active){this.tt.stop();return}let t=this.view3d(),n=this.data.building;if(!(!t||!n||!this.hass)){if(!B("time_travel")){t.proHint("time_travel");return}this._furnish=!1,this._cameraWall=!1,this.tt.start({live:this.hass,building:n,spec:t.historyEntities(),quality:this._quality,at:e,t:(i,r)=>E(this.hass,i,r)})}}updated(){this.data.plans.length>1&&this.watch.watch(this.hass,this.data);let e=this.pendingRoom;if(e&&this.data.planId===e.plan&&this.data.building&&(this.pendingRoom=null,this._floorId=e.floorId??this.data.building.floors.find(n=>re(n).some(i=>i.id===e.roomId))?.id??null,this._roomId=e.roomId),!this.locateLab&&this.hass?.user?.is_admin&&this.data.building&&Zr()&&(this.locateLab=Gp(()=>({hass:this.hass,building:this.data.building}))),this.pendingTemplate!==null&&this.hass?.user&&this.data.building){let n=this.pendingTemplate;this.pendingTemplate=null,this.hass.user.is_admin&&this.openFunSettings("cards",n||null)}if(this.ttLinked||!this.data.building||!rn()||this._mode!=="view"||!this.view3d())return;this.ttLinked=!0;let t=new URLSearchParams(location.search).get("tt");t!==null&&B("time_travel")&&this.toggleTimeTravel(t)}back(){this._roomId?this._roomId=null:this._floorId&&(this.data.building?.floors.length??0)>1?this._floorId=null:this.view3d()?.resetView()}onKey=e=>{e.key!=="Escape"||this._mode!=="view"||(this.tt.active?this.tt.stop():this.back())};connectedCallback(){super.connectedCallback(),window.addEventListener("keydown",this.onKey);let e=new URLSearchParams(location.search);e.get("tab")==="extensions"&&(this._mode="extensions"),e.get("settings")==="cards"&&(this.pendingTemplate=e.get("template")??"")}pendingTemplate=null;checkOffers(){this.offersChecked||!this.hass?.user?.is_admin||(this.offersChecked=!0,cl(this.hass).then(e=>{this._shopConnected=!!e.active;let t=(e.packs??[]).some(n=>!/^(mastershort\.)?fun_|_sample$/.test(n.id));this._newOffers=e.active&&t?al(e.offers??[]).length:0,this._printDot=qp(!!(e.active&&e.supporter),Zp()),this._mode==="extensions"&&this.printOpened(),this._readyPacks=e.active?ll(e.updates??[]).length+(e.packs??[]).filter(n=>n.installed===null).length:0}).catch(()=>{}))}printOpened(){this._printDot&&(this._printDot=!1,Yp())}disconnectedCallback(){super.disconnectedCallback(),window.removeEventListener("keydown",this.onKey),this.tt.stop(),this.locateLab?.(),this.locateLab=null}render(){if(this.hass&&!fn(this.hass.language))return y;this.checkOffers();let e=this.data.building;Mn(e?.settings.styles_custom);let t=this.data.saveState;return g`
+          ${t.mount_y!=null?g`<button class="fp3d-chip" @click=${()=>this.editFurniture(e,l=>l.mount_y=null)}>${this.t("height_auto")}</button>`:y}`:y}`}turnFurniture(e){this._selFurniture&&this.editFurniture(this._selFurniture,t=>t.rotation=((t.rotation+e)%360+360)%360)}deleteFurniture(){let e=this._selFurniture,t=this.data.building;if(!e||!t)return;let n=structuredClone(t);for(let i of n.floors)i.furniture=i.furniture.filter(r=>r.id!==e);this.data.edit(n),this._selFurniture=null}rememberStartView(e=!1){let t=this.data.building;if(!t)return;let n=e?null:this.view3d()?.currentView();!e&&!n||this.data.edit({...t,settings:{...t.settings,start_view:n??null}})}openFunSettings(e="fun",t=null){this.setMode("editor");let n=0,i=()=>{let r=this.renderRoot.querySelector("fp3d-editor");r?.openSettings?r.openSettings(e,t):n++<60&&setTimeout(i,100)};this.updateComplete.then(i)}siteBuilding(){return this.watch.site(this.data)}showSite(){this.tt.active&&this.tt.stop(),this._site=!0,this._floorId=null,this._roomId=null,this._mode="view"}planBuildings(){return this.watch.all(this.data)}alertsElsewhere(){if(!this.hass||this.data.plans.length<2)return[];let e=Date.now();if(e-this.otherAlerts.at<2e3)return this.otherAlerts.list;let t=[];for(let[n,i]of this.watch.others)if(n!==this.data.planId)for(let r of ii(this.hass,i).alerts)t.push({plan:n,alert:r});return this.otherAlerts={at:e,list:t},t}alertCounts(){let e=new Map;for(let{plan:t}of this.alertsElsewhere())e.set(t,(e.get(t)??0)+1);return e}pickPlan(e){this._site&&(this._site=!1,this._floorId=null,this._roomId=null),e!==this.data.planId&&(this.tt.active&&this.tt.stop(),Y.set("plan",e),this._floorId=null,this._roomId=null,this.data.switchPlan(e))}showElsewhere(e,t){this.pendingRoom={plan:e,floorId:t.floorId,roomId:t.roomId},this.pickPlan(e)}view3d(){return this.renderRoot.querySelector("fp3d-view3d")}toggleTimeTravel(e=null){if(this.tt.active){this.tt.stop();return}let t=this.view3d(),n=this.data.building;if(!(!t||!n||!this.hass)){if(!B("time_travel")){t.proHint("time_travel");return}this._furnish=!1,this._cameraWall=!1,this.tt.start({live:this.hass,building:n,spec:t.historyEntities(),quality:this._quality,at:e,t:(i,r)=>E(this.hass,i,r)})}}updated(){this.data.plans.length>1&&this.watch.watch(this.hass,this.data);let e=this.pendingRoom;if(e&&this.data.planId===e.plan&&this.data.building&&(this.pendingRoom=null,this._floorId=e.floorId??this.data.building.floors.find(n=>re(n).some(i=>i.id===e.roomId))?.id??null,this._roomId=e.roomId),!this.locateLab&&this.hass?.user?.is_admin&&this.data.building&&Zr()&&(this.locateLab=Gp(()=>({hass:this.hass,building:this.data.building}))),this.pendingTemplate!==null&&this.hass?.user&&this.data.building){let n=this.pendingTemplate;this.pendingTemplate=null,this.hass.user.is_admin&&this.openFunSettings("cards",n||null)}if(this.ttLinked||!this.data.building||!rn()||this._mode!=="view"||!this.view3d())return;this.ttLinked=!0;let t=new URLSearchParams(location.search).get("tt");t!==null&&B("time_travel")&&this.toggleTimeTravel(t)}back(){this._roomId?this._roomId=null:this._floorId&&(this.data.building?.floors.length??0)>1?this._floorId=null:this.view3d()?.resetView()}onKey=e=>{e.key!=="Escape"||this._mode!=="view"||(this.tt.active?this.tt.stop():this.back())};connectedCallback(){super.connectedCallback(),window.addEventListener("keydown",this.onKey);let e=new URLSearchParams(location.search);e.get("tab")==="extensions"&&(this._mode="extensions"),e.get("settings")==="cards"&&(this.pendingTemplate=e.get("template")??"")}pendingTemplate=null;checkOffers(){this.offersChecked||!this.hass?.user?.is_admin||(this.offersChecked=!0,cl(this.hass).then(e=>{this._shopConnected=!!e.active;let t=(e.packs??[]).some(n=>!/^(mastershort\.)?fun_|_sample$/.test(n.id));this._newOffers=e.active&&t?al(e.offers??[]).length:0,this._printDot=qp(!!(e.active&&e.supporter),Zp()),this._mode==="extensions"&&this.printOpened(),this._readyPacks=e.active?ll(e.updates??[]).length+(e.packs??[]).filter(n=>n.installed===null).length:0}).catch(()=>{}))}printOpened(){this._printDot&&(this._printDot=!1,Yp())}disconnectedCallback(){super.disconnectedCallback(),window.removeEventListener("keydown",this.onKey),this.tt.stop(),this.locateLab?.(),this.locateLab=null}getStyleOptions(){return[{id:"house",label:this.t("style_house")},{id:"auto",label:this.t("theme_auto")},...qt().map(s=>({id:s.id,label:s.name??this.t(`style_${s.id}`)}))]}render(){if(this.hass&&!fn(this.hass.language))return y;this.checkOffers();let e=this.data.building;Mn(e?.settings.styles_custom);return g`
       <div class="fp3d-app ${this._clean&&this._mode==="view"?"fp3d-clean":""}" style=${this._accent?`--fp3d-accent:${this._accent}`:""}>
         ${this._micProbe&&this.hass?g`<fp3d-mic-probe .hass=${this.hass} .building=${e} @close=${()=>(this._micProbe=!1,Wi())}></fp3d-mic-probe>`:y}
-        ${this._clean&&this._mode==="view"?y:g`<header class="fp3d-header">
-          <h1>Server_Monits</h1>
-          ${this.data.plans.length>1||this.isAdmin&&this.data.plans.length>0?g`<fp3d-plan-picker
-                .hass=${this.hass}
-                .plans=${this.data.plans}
-                .current=${this.data.planId}
-                ?admin=${this.isAdmin}
-                @plan-pick=${n=>this.pickPlan(n.detail.plan)}
-                .alerts=${this.alertCounts()}
-                @plan-new=${()=>this.openFunSettings("plans")}
-                @plan-manage=${()=>this.openFunSettings("plans")}
-                @plan-overview=${()=>this._overview=!0}
-                @plan-site=${()=>this.showSite()}
-                .site=${this._site}
-                .hasSite=${this.data.plans.some(n=>n.site?.on)}
-              ></fp3d-plan-picker>`:y}
-          ${this._overview?g`<fp3d-plan-overview
-                .hass=${this.hass}
-                .plans=${this.data.plans}
-                .buildings=${this.planBuildings()}
-                .current=${this.data.planId}
-                @plan-pick=${n=>{this._overview=!1,this.pickPlan(n.detail.plan)}}
-                @close=${()=>this._overview=!1}
-              ></fp3d-plan-overview>`:y}
-          ${this.isAdmin?g`<div class="fp3d-seg" role="tablist">
-                <button id="btnViewMode" role="tab" aria-pressed=${this._mode==="view"} @click=${()=>this.setMode("view")}>${this.t("view")}</button>
-                <button id="btnEditMode" role="tab" aria-pressed=${this._mode==="editor"} @click=${()=>this.setMode("editor")}>${this.t("editor")}</button>
-                <button id="btnExtMode" role="tab" class="fp3d-tab-ext" aria-pressed=${this._mode==="extensions"} @click=${()=>this.setMode("extensions")}>
-                  ✦ ${this.t("ext_tab")}${this._readyPacks?g`<span class="fp3d-badge" title=${this.t("ext_badge_ready_hint")}>⬇ ${this.t("ext_badge_ready",{n:this._readyPacks})}</span>`:this._newOffers?g`<span class="fp3d-badge" title=${this.t("offers_dot")}>${this.t("ext_badge_new",{n:this._newOffers})}</span>`:this._printDot?g`<span class="fp3d-badge" title=${this.t("print_dot_hint")}>${this.t("print_dot")}</span>`:y}
-                </button>
-              </div>`:y}
-          ${this._mode==="editor"?g`<div class="fp3d-seg">
-            <button id="btnSavePlan" title="Save 3D Floor Plan to Database" @click=${()=>window.saveCurrentBuildingNow?.()}>💾 ${(this.hass?.language||"en").startsWith("id")?"Simpan":"Save"}</button>
-            <button id="btnVirtualDb" title="DB Temp/Humidity Sensors & Virtual Lights" @click=${()=>window.toggleMonitsDrawer?.("devices")}>💡 ${(this.hass?.language||"en").startsWith("id")?"Sensor DB & Lampu":"DB Sensors & Lights"}</button>
-            <button id="btnCablesMgr" title="3D Cabling (Below Floor / Wall / Ceiling)" @click=${()=>window.toggleMonitsDrawer?.("cables")}>🔌 ${(this.hass?.language||"en").startsWith("id")?"Kabel 3D":"3D Cables"}</button>
-            <button id="btnRacksMgr" title="Racks & Elevation View" @click=${()=>window.navigateWithSave?.("/racks")}>🗄️ ${(this.hass?.language||"").startsWith("id")?"Rak":"Racks"}</button>
-            <button id="btnSecurityMgr" title="Security Devices & CCTV Wall" @click=${()=>window.navigateWithSave?.("/security")}>🛡️ ${(this.hass?.language||"").startsWith("id")?"Keamanan":"Security"}</button>
-            <button id="btnAlertsMgr" title="Alerts, Threshold Rules & Reports" @click=${()=>window.navigateWithSave?.("/alerts")}>🔔 ${(this.hass?.language||"").startsWith("id")?"Peringatan":"Alerts"}</button>
-            <button id="btnWifiSurvey" title="Wi-Fi RSSI Survey & AP Heatmap" @click=${()=>window.toggleMonitsDrawer?.("wifi")}>📶 ${(this.hass?.language||"en").startsWith("id")?"Survei Wi-Fi":"Wi-Fi Survey"}</button>
-          </div>`:y}
-          <span class="fp3d-grow"></span>
-          ${this._mode==="view"&&e?.floors.some(n=>n.rooms.length)?g`<button
-                  class="fp3d-opts-btn"
-                  aria-expanded=${this._optsOpen}
-                  title=${this.t("view_options")}
-                  aria-label=${this.t("view_options")}
-                  @click=${()=>this._optsOpen=!this._optsOpen}
-                >
-                  ⚙
-                </button>
-                <div class="fp3d-view-opts ${this._optsOpen?"fp3d-opts-open":""}">
-                <div class="fp3d-seg fp3d-quality" role="group" aria-label=${this.t("quality")}>
-                ${["auto","low","high"].map(n=>g`<button aria-pressed=${this._quality===n} @click=${()=>this.setQuality(n)}>${this.t(`quality_${n}`)}</button>`)}
-              </div>
-              <div class="fp3d-seg fp3d-quality" role="group" aria-label=${this.t("style")}>
-                <label class="fp3d-style-pick" title=${this.t("style")}>
-                  <span aria-hidden="true">🎨</span>
-                  <select
-                    aria-label=${this.t("style")}
-                    @change=${n=>{let st=n.target.value;this._theme=st,Y.set("theme",st),window.__monitsCustom3dStyle=st;let v=this.renderRoot?.querySelector("fp3d-view3d, nf-view3d");v&&(v.theme=st,v.requestUpdate?.()),this.requestUpdate?.()}}
-                  >
-                    ${ha(n=>this.t(n),this._theme,{auto:!0,house:!0})}
-                  </select>
-                </label>
-                <label class="fp3d-style-pick" title=${this.t("zoom_style_hint")}>
-                  <span aria-hidden="true">🔍</span>
-                  <select
-                    aria-label=${this.t("zoom_style")}
-                    @change=${n=>{this._zoomStyle=n.target.value,Y.set("zoom_style",this._zoomStyle)}}
-                  >
-                    <option value="" ?selected=${!this._zoomStyle}>${this.t("zoom_style_off")}</option>
-                    ${ha(n=>this.t(n),this._zoomStyle,{})}
-                  </select>
-                </label>
-                ${this._zoomStyle?g`<label class="fp3d-style-pick fp3d-zoom-late" title=${this.t("zoom_late_hint")}>
-                      <span>${this.t("zoom_late_early")}</span>
-                      <input
-                        type="range"
-                        min="0"
-                        max="100"
-                        step="5"
-                        aria-label=${this.t("zoom_late_hint")}
-                        .value=${String(this._zoomLate)}
-                        @input=${n=>{this._zoomLate=Number(n.target.value),Y.set("zoom_late",String(this._zoomLate))}}
-                      />
-                      <span>${this.t("zoom_late_late")}</span>
-                    </label>
-                    <label class="fp3d-style-pick" title=${this.t("zoom_scope_hint")}>
-                      <select
-                        aria-label=${this.t("zoom_scope_hint")}
-                        @change=${n=>{this._zoomScope=n.target.value,Y.set("zoom_scope",this._zoomScope)}}
-                      >
-                        <option value="all" ?selected=${this._zoomScope!=="room"}>${this.t("zoom_scope_all")}</option>
-                        <option value="room" ?selected=${this._zoomScope==="room"}>${this.t("zoom_scope_room")}</option>
-                      </select>
-                    </label>`:y}
-                <label class="fp3d-accent-pick" title=${this.t("accent_hint")}>
-                  <input
-                    type="color"
-                    .value=${this._accent??"#37e0ff"}
-                    aria-label=${this.t("accent")}
-                    @input=${n=>{this._accent=n.target.value,Y.set("accent",this._accent)}}
-                  />
-                  ${this._accent?g`<button
-                        class="fp3d-accent-reset"
-                        title=${this.t("accent_reset")}
-                        aria-label=${this.t("accent_reset")}
-                        @click=${()=>{this._accent=null,Y.set("accent","")}}
-                      >
-                        ↺
-                      </button>`:y}
-                </label>
-              </div>
-              <label class="fp3d-seg fp3d-glass-pick" title="How close the fitted views come – on small tablets the house looks larger.">🔍
-                  <input type="range" min="60" max="250" step="10" .value=${String(this._zoom??100)} aria-label="Zoom" @input=${n=>{this._zoom=Number(n.target.value),Y.set("zoom",String(this._zoom))}} />
-                </label>
-                <label class="fp3d-seg fp3d-glass-pick" title="How opaque the walls you look through into the rooms are: left almost invisible, right opaque.">Glass walls
-                  <input type="range" min="0" max="100" step="5" .value=${String(this._glassWalls??20)} aria-label="Glass walls" @input=${n=>{this._glassWalls=Number(n.target.value),Y.set("glass_walls",String(this._glassWalls))}} />
-                </label>
-              <div class="fp3d-seg fp3d-quality" role="group" aria-label=${this.t("clock")} title=${this.t("clock")}>
-                <span class="fp3d-seg-label" aria-hidden="true">🕐</span>
-                ${["off","tl","tr","bl","br"].map(n=>g`<button aria-pressed=${this._clock===n} title=${this.t(`clock_${n}`)} aria-label=${this.t(`clock_${n}`)} @click=${()=>{this._clock=n,Y.set("clock",n)}}>
-                      ${n==="off"?this.t("clock_off"):hb[n]}
-                    </button>`)}
-              </div>
-              <div class="fp3d-seg fp3d-quality" role="group" aria-label=${this.t("markers")}>
-                ${["none","room","important","all"].map(n=>g`<button
-                      aria-pressed=${this._markers===n}
-                      title=${this.t("markers")}
-                      @click=${()=>{this._markers=n,Y.set("markers",n)}}
-                    >
-                      ${this.t(`markers_${n}`)}
-                    </button>`)}
-              </div>
-              <div class="fp3d-seg fp3d-quality" role="group" aria-label=${this.t("pin_size")} title=${this.t("pin_size")}>
-                ${["small","normal","large"].map(n=>g`<button
-                      aria-pressed=${this._pinSize===n}
-                      @click=${()=>{this._pinSize=n,Y.set("pinSize",n)}}
-                    >
-                      ${this.t(`pin_size_${n}`)}
-                    </button>`)}
-              </div>
-              <div class="fp3d-seg fp3d-quality" role="group" aria-label=${this.t("controls_side")} title=${this.t("controls_side")}>
-                ${[!1,!0].map(n=>g`<button
-                      aria-pressed=${this._controlsRight===n}
-                      title=${this.t(n?"controls_right":"controls_left")}
-                      aria-label=${this.t(n?"controls_right":"controls_left")}
-                      @click=${()=>{this._controlsRight=n,Y.set("controls",n?"right":"left")}}
-                    >
-                      ${n?"\u25E8":"\u25E7"}
-                    </button>`)}
-                ${this.isAdmin?g`<button
-                        title=${`${this.t("start_view")}: ${this.t("start_view_set")}`}
-                        aria-label=${this.t("start_view_set")}
-                        @click=${()=>this.rememberStartView()}
-                        @mouseenter=${()=>this._pinHover=!0}
-                        @mouseleave=${()=>this._pinHover=!1}
-                        @focus=${()=>this._pinHover=!0}
-                        @blur=${()=>this._pinHover=!1}
-                      >
-                        📌
-                      </button>
-                      ${this.data.building?.settings.start_view?g`<button title=${`${this.t("start_view")}: ${this.t("start_view_reset")}`} aria-label=${this.t("start_view_reset")} @click=${()=>this.rememberStartView(!0)}>📌✕</button>`:y}`:y}
-                <button
-                  aria-pressed=${this._keepView}
-                  title=${`${this.t("keep_view")}: ${this.t("keep_view_hint")}`}
-                  aria-label=${this.t("keep_view")}
-                  @click=${()=>{this._keepView=!this._keepView,Y.set("keep_view",this._keepView?"1":"0")}}
-                >
-                  ⌖
-                </button>
-                <button
-                  aria-pressed=${this._angleLock}
-                  title=${`${this.t("angle_lock")}: ${this.t("angle_lock_hint")}`}
-                  aria-label=${this.t("angle_lock")}
-                  @click=${()=>{this._angleLock=!this._angleLock,Y.set("angle_lock",this._angleLock?"1":"0")}}
-                >
-                  🔒
-                </button>
-                <button
-                  aria-pressed=${this._stats}
-                  title=${this.t("fps_title")}
-                  @click=${()=>{this._stats=!this._stats,Y.set("stats",this._stats?"1":"0")}}
-                >
-                  ${this.t("fps")}
-                </button>
-              </div>
-              </div>`:y}
-          ${this._mode==="editor"&&t!=="idle"?g`<span class="fp3d-save fp3d-save-${t}">${this.t(t==="saving"?"saving":t==="saved"?"saved":"save_error")}</span>`:y}
-          <div class="fp3d-seg">
-            <button id="btnNavUsers" @click=${()=>window.navigateWithSave?window.navigateWithSave("/admin/users"):(location.href="/admin/users")}>${(this.hass?.language||"en").startsWith("id")?"Pengguna":"Users"}</button>
-            <button id="btnNavSettings" @click=${()=>window.navigateWithSave?window.navigateWithSave("/admin/settings"):(location.href="/admin/settings")}>${(this.hass?.language||"en").startsWith("id")?"Pengaturan":"Settings"}</button>
-            <button id="btnNavAudit" @click=${()=>window.navigateWithSave?window.navigateWithSave("/admin/audit"):(location.href="/admin/audit")}>Audit</button>
-          </div>
-          <label class="fp3d-seg fp3d-style-pick" title="Language / Bahasa">
-            🌐
-            <select id="langSwitcher" aria-label="Language" @change=${ev=>window.switchLanguage?.(ev.target.value)}>
-              <option value="en" ?selected=${!(this.hass?.language||"en").startsWith("id")}>EN</option>
-              <option value="id" ?selected=${(this.hass?.language||"en").startsWith("id")}>ID</option>
-            </select>
-          </label>
-          <div class="fp3d-seg">
-            <button id="btnThemeToggle" title="Toggle Dark / Light Theme" @click=${()=>window.toggleTheme?.()}>${this._theme==="day"?"☀️":"🌙"}</button>
-          </div>
-          <div class="fp3d-seg">
-            <button title="Logout" @click=${()=>window.handleLogout?.()}>⏻ ${(this.hass?.language||"en").startsWith("id")?"Keluar":"Logout"}</button>
-          </div>
-        </header>`}
+        ${this._overview?g`<fp3d-plan-overview
+              .hass=${this.hass}
+              .plans=${this.data.plans}
+              .buildings=${this.planBuildings()}
+              .current=${this.data.planId}
+              @plan-pick=${n=>{this._overview=!1,this.pickPlan(n.detail.plan)}}
+              @close=${()=>this._overview=!1}
+            ></fp3d-plan-overview>`:y}
         ${this._clean&&this._mode==="view"?y:this.renderNotices()}
         ${this.data.error&&!e?g`<p class="fp3d-message">${this.t("load_error")}: ${this.data.error}</p>`:y}
         ${!e&&!this.data.error?g`<p class="fp3d-message">${this.t("loading")}</p>`:y}
@@ -5317,17 +5117,7 @@ background:#0b1120f2;color:#e6f7ff;border:1px solid #37e0ff66;border-radius:12px
         min-height: 0;
       }
       .fp3d-header {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        padding: 6px 14px 6px 4px;
-        min-height: 52px;
-        border-bottom: 1px solid var(--fp3d-line);
-        background: var(--fp3d-chrome-solid);
-        flex-wrap: wrap;
-        /* the header's menus (the floor plan picker) open over the editor's tool bar and the 3D view below */
-        position: relative;
-        z-index: 30;
+        display: none !important;
       }
       ha-menu-button {
         color: var(--fp3d-text);

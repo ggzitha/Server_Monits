@@ -1,5 +1,6 @@
 /* =====================================================================
-   MAIN APPLICATION STYLESHEET (Responsive, Modern, Clean)
+   AUTH / SETUP & SHARED BASE UTILITIES (Unified with design-system.css)
+   Legacy duplicate .navbar / .fp3d-app-header shell rules removed.
    ===================================================================== */
 
 * {
@@ -9,88 +10,27 @@
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-family: var(--font-sans, "Inter", Roboto, "Noto Sans", system-ui, -apple-system, "Segoe UI", sans-serif);
   background-color: var(--bg-app);
   color: var(--text-main);
   line-height: 1.5;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  transition: background-color 0.25s ease, color 0.25s ease;
+  transition: background-color var(--dur-med, 220ms) var(--ease-std, ease), color var(--dur-med, 220ms) var(--ease-std, ease);
 }
 
 a {
   color: var(--accent-primary);
   text-decoration: none;
-  transition: opacity 0.2s;
+  transition: opacity var(--dur-fast, 140ms);
 }
 
 a:hover {
   opacity: 0.85;
 }
 
-/* Header & Nav */
-.navbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.75rem 1.5rem;
-  background: var(--bg-glass);
-  backdrop-filter: var(--backdrop-blur);
-  border-bottom: 1px solid var(--border-color);
-  position: sticky;
-  top: 0;
-  z-index: 100;
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  font-size: 1.15rem;
-  font-weight: 700;
-  color: var(--accent-cyan);
-  text-decoration: none;
-}
-
-.brand-badge {
-  font-size: 0.7rem;
-  padding: 0.15rem 0.45rem;
-  background: rgba(0, 240, 255, 0.15);
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
-  color: var(--accent-cyan);
-}
-
-.nav-links {
-  display: flex;
-  align-items: center;
-  gap: 1.25rem;
-  list-style: none;
-}
-
-.nav-links a {
-  color: var(--text-muted);
-  font-size: 0.9rem;
-  font-weight: 500;
-  padding: 0.4rem 0.6rem;
-  border-radius: 6px;
-  transition: all 0.2s;
-}
-
-.nav-links a:hover,
-.nav-links a.active {
-  color: var(--accent-cyan);
-  background: rgba(0, 240, 255, 0.08);
-}
-
-.nav-controls {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-/* Forms & Inputs */
+/* Forms & Inputs (used by /login, /setup & transitional widgets) */
 .form-group {
   margin-bottom: 1.1rem;
   display: flex;
@@ -100,25 +40,26 @@ a:hover {
 
 .form-label {
   font-size: 0.85rem;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--text-muted);
 }
 
 .form-control {
   width: 100%;
-  padding: 0.6rem 0.85rem;
+  padding: 0.55rem 0.8rem;
+  font-family: var(--font-sans);
   font-size: 0.9rem;
-  border-radius: 6px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-surface-elevated);
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-app);
   color: var(--text-main);
   outline: none;
-  transition: border-color 0.2s, box-shadow 0.2s;
+  transition: border-color var(--dur-fast, 140ms), box-shadow var(--dur-fast, 140ms);
 }
 
 .form-control:focus {
   border-color: var(--accent-cyan);
-  box-shadow: 0 0 0 2px rgba(0, 240, 255, 0.25);
+  box-shadow: var(--focus-ring);
 }
 
 select.form-control {
@@ -130,20 +71,23 @@ select.form-control {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
-  padding: 0.6rem 1.25rem;
-  font-size: 0.9rem;
+  gap: 0.45rem;
+  padding: 0.55rem 1.1rem;
+  font-family: var(--font-sans);
+  font-size: 0.86rem;
   font-weight: 600;
-  border-radius: 6px;
+  border-radius: var(--radius-md, 8px);
   cursor: pointer;
-  border: 1px solid transparent;
-  transition: all 0.2s ease;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-elevated);
+  color: var(--text-main);
+  transition: all var(--dur-fast, 140ms) var(--ease-std, ease);
 }
 
 .btn-primary {
   background: var(--accent-cyan);
-  color: #080b13;
-  box-shadow: var(--accent-glow-primary);
+  border-color: var(--accent-cyan);
+  color: var(--text-on-accent);
 }
 
 .btn-primary:hover {
@@ -152,7 +96,7 @@ select.form-control {
 
 .btn-secondary {
   background: var(--bg-surface-elevated);
-  border-color: var(--border-color);
+  border-color: var(--border-subtle);
   color: var(--text-main);
 }
 
@@ -163,6 +107,7 @@ select.form-control {
 
 .btn-danger {
   background: var(--accent-red);
+  border-color: var(--accent-red);
   color: #ffffff;
 }
 
@@ -174,14 +119,13 @@ select.form-control {
 /* Cards & Surfaces */
 .card {
   background: var(--bg-surface);
-  border: 1px solid var(--border-color);
-  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg, 12px);
   box-shadow: var(--card-shadow);
   padding: 1.5rem;
-  backdrop-filter: var(--backdrop-blur);
 }
 
-/* Layout container */
+/* Layout container (used by /login and /setup) */
 .container {
   max-width: 1200px;
   margin: 0 auto;
@@ -231,56 +175,53 @@ select.form-control {
 .step-indicator.active .step-num {
   background: var(--accent-cyan);
   border-color: var(--accent-cyan);
-  color: #080b13;
-  box-shadow: 0 0 10px rgba(0, 240, 255, 0.5);
+  color: var(--text-on-accent);
 }
 
 .step-indicator.completed .step-num {
   background: var(--accent-green);
   border-color: var(--accent-green);
-  color: #080b13;
+  color: var(--text-on-accent);
 }
 
 /* Alerts */
 .alert {
   padding: 0.75rem 1rem;
-  border-radius: 6px;
+  border-radius: var(--radius-md, 8px);
   margin-bottom: 1rem;
   font-size: 0.88rem;
   border: 1px solid transparent;
 }
 
 .alert-success {
-  background: rgba(0, 255, 136, 0.12);
-  border-color: rgba(0, 255, 136, 0.3);
+  background: rgba(34, 197, 94, 0.14);
+  border-color: rgba(34, 197, 94, 0.35);
   color: var(--accent-green);
 }
 
 .alert-error {
-  background: rgba(255, 51, 68, 0.12);
-  border-color: rgba(255, 51, 68, 0.3);
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.35);
   color: var(--accent-red);
 }
 
 /* Badges & Tables */
 .badge {
   display: inline-block;
-  padding: 0.2rem 0.5rem;
+  padding: 0.2rem 0.55rem;
   font-size: 0.75rem;
   font-weight: 600;
-  border-radius: 4px;
+  border-radius: var(--radius-pill, 999px);
 }
 
 .badge-cyan {
-  background: rgba(0, 240, 255, 0.15);
+  background: var(--accent-cyan-soft);
   color: var(--accent-cyan);
-  border: 1px solid rgba(0, 240, 255, 0.3);
 }
 
 .badge-green {
-  background: rgba(0, 255, 136, 0.15);
+  background: rgba(34, 197, 94, 0.16);
   color: var(--accent-green);
-  border: 1px solid rgba(0, 255, 136, 0.3);
 }
 
 .data-table {
@@ -294,36 +235,19 @@ select.form-control {
 .data-table td {
   padding: 0.75rem 1rem;
   text-align: left;
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .data-table th {
   background: var(--bg-surface-elevated);
   color: var(--text-muted);
   font-weight: 600;
-  text-transform: uppercase;
-  font-size: 0.75rem;
+  font-size: 0.78rem;
 }
 
-.data-table tr:hover td {
-  background: rgba(0, 240, 255, 0.03);
-}
-
-/* Responsive adjustments */
 @media (max-width: 768px) {
-  .navbar {
-    flex-wrap: wrap;
-    gap: 0.75rem;
-  }
-  .nav-links {
-    order: 3;
-    width: 100%;
-    overflow-x: auto;
-    padding-top: 0.5rem;
-  }
   .wizard-container {
     margin: 1rem auto;
     padding: 0.5rem;
   }
 }
-

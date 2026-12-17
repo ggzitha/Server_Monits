@@ -50,88 +50,35 @@
     flex-direction: column;
   }
 
-  /* Slide-Over Integrated Control Drawers (Virtual Lights, DB Sensors, 3D Cabling & Wi-Fi Survey) */
+  /* Transitional drawer containers parked off-flow; their body mounts inside unified #monitsDock */
   .monits-drawer {
-    position: fixed;
-    top: 56px;
-    right: 16px;
-    width: 470px;
-    max-width: calc(100vw - 32px);
-    max-height: calc(100vh - 76px);
-    background: var(--bg-drawer);
-    backdrop-filter: blur(16px);
-    border: 1px solid var(--border-color);
-    border-radius: 14px;
-    box-shadow: var(--card-shadow);
-    z-index: 2500;
-    display: none;
-    flex-direction: column;
-    overflow: hidden;
-    color: var(--text-main);
-  }
-
-  .monits-drawer.open {
-    display: flex;
-  }
-
-  .monits-drawer-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 12px 16px;
-    background: var(--bg-header);
-    border-bottom: 1px solid var(--border-color);
-  }
-
-  .monits-drawer-title {
-    font-size: 0.95rem;
-    font-weight: 700;
-    color: var(--accent-cyan);
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .monits-drawer-close {
-    background: transparent;
-    border: 1px solid var(--border-subtle);
-    color: var(--text-muted);
-    border-radius: 6px;
-    width: 28px;
-    height: 28px;
-    cursor: pointer;
-    font-size: 0.9rem;
-  }
-
-  .monits-drawer-close:hover {
-    color: var(--text-main);
-    border-color: var(--accent-cyan);
+    display: none !important;
   }
 
   .monits-drawer-body {
-    padding: 14px 16px;
-    overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 14px;
+    font-family: var(--font-sans);
   }
 
   .monits-subcard {
     background: var(--bg-card-inner);
-    border: 1px solid var(--border-color);
-    border-radius: 10px;
-    padding: 10px 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 12px;
   }
 
   .monits-section-title {
-    font-size: 0.76rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--accent-cyan);
-    margin: 0 0 8px 0;
-    border-bottom: 1px solid var(--border-color);
-    padding-bottom: 4px;
+    font-family: var(--font-sans);
+    font-size: 13.5px;
+    font-weight: 600;
+    text-transform: none;
+    letter-spacing: 0;
+    color: var(--text-main);
+    margin: 0 0 10px 0;
+    border-bottom: 1px solid var(--border-subtle);
+    padding-bottom: 6px;
   }
 
   .monits-card-row {
@@ -534,13 +481,208 @@
 <script src="/static/neonplan3d/basic-types.js"></script>
 <script src="/static/neonplan3d/pack-ids.js"></script>
 <script src="/static/neonplan3d/pack-names.js"></script>
-<script src="/static/js/cable_trace.js?v=20261125a"></script>
+<script src="/static/js/cable_trace.js?v=20261217a"></script>
+<script src="/static/js/rack_elevation.js?v=20261217a"></script>
+<script src="/static/js/security_console.js?v=20261217a"></script>
+<script src="/static/js/alerts_reports.js?v=20261217a"></script>
+<script src="/static/js/ui_kit.js?v=20261217a"></script>
+<script src="/static/js/shell_router.js?v=20261217a"></script>
 {% endblock %}
 
 {% block content %}
-<!-- Main Viewport Area (NeonPlan 3D v3.5.1 Header + 3D Stage + CAD Editor) -->
-<div class="monits-viewport-container">
-  <neonplan3d-panel id="monitPanel"></neonplan3d-panel>
+<!-- ONE Unified Application Shell (identical single-row top bar across every view) -->
+<div id="monitsShell" class="ms-shell">
+  <header id="monitsTopbar" class="ms-topbar" role="banner">
+    <a href="/" data-route="/" class="ms-brand" title="{{ app_name|default('Server_Monits') }}">
+      <span class="ms-brand-dot" aria-hidden="true"></span>
+      <span>{{ app_name|default('Server_Monits') }}</span>
+    </a>
+
+    <label class="ms-plan-picker ms-hide-sm" title="{{ 'Pilih Denah / Fasilitas' if current_lang == 'id' else 'Select Site / Plan' }}">
+      <span aria-hidden="true">🏢</span>
+      <select id="msPlanSelect" aria-label="Site or Facility Plan">
+        <option value="main">{{ 'Fasilitas Utama' if current_lang == 'id' else 'Main Server Facility' }}</option>
+      </select>
+    </label>
+
+    <!-- Primary Views Segmented Control -->
+    <div class="ms-seg" role="tablist" aria-label="Primary Views">
+      <button type="button" id="btnViewMode" role="tab" data-route="/" aria-pressed="true">3D</button>
+      {% if current_user and current_user.is_admin %}
+      <button type="button" id="btnEditMode" role="tab" data-route="/editor" aria-pressed="false">Editor</button>
+      {% endif %}
+    </div>
+
+    <!-- Modules Dropdown (Unified Canonical Names) -->
+    <div class="ms-menu-wrap">
+      <button type="button" id="btnModulesMenu" class="ms-nav-btn" aria-haspopup="menu" aria-expanded="false">
+        <span>🧩</span>
+        <span>{{ 'Modul' if current_lang == 'id' else 'Modules' }}</span>
+        <span style="font-size:10px;opacity:0.75;">▾</span>
+      </button>
+      <div id="msModulesMenu" class="ms-dropdown" role="menu">
+        <div class="ms-dropdown-label">{{ 'Modul Scene (Docked)' if current_lang == 'id' else 'Scene Modules (Docked)' }}</div>
+        <a href="/sensors" data-route="/sensors" id="btnVirtualDb" class="ms-menu-item" role="menuitem">
+          <span class="ms-menu-left"><span>💡</span><span>{{ 'Sensor & Lampu' if current_lang == 'id' else 'Sensors & Lights' }}</span></span>
+          <span class="ms-menu-tag">Dock</span>
+        </a>
+        <a href="/cables" data-route="/cables" id="btnCablesMgr" class="ms-menu-item" role="menuitem">
+          <span class="ms-menu-left"><span>🔌</span><span>{{ 'Kabel 3D' if current_lang == 'id' else '3D Cables' }}</span></span>
+          <span class="ms-menu-tag">Dock</span>
+        </a>
+        <a href="/wifi" data-route="/wifi" id="btnWifiSurvey" class="ms-menu-item" role="menuitem">
+          <span class="ms-menu-left"><span>📶</span><span>{{ 'Survei Wi-Fi' if current_lang == 'id' else 'Wi-Fi Survey' }}</span></span>
+          <span class="ms-menu-tag">Dock</span>
+        </a>
+        <div class="ms-menu-sep"></div>
+        <div class="ms-dropdown-label">{{ 'Konsol Operasional' if current_lang == 'id' else 'Operations Views' }}</div>
+        <a href="/racks" data-route="/racks" id="btnRacksMgr" class="ms-menu-item" role="menuitem">
+          <span class="ms-menu-left"><span>🗄️</span><span>{{ 'Rak Server' if current_lang == 'id' else 'Racks' }}</span></span>
+        </a>
+        <a href="/security" data-route="/security" id="btnSecurityMgr" class="ms-menu-item" role="menuitem">
+          <span class="ms-menu-left"><span>🛡️</span><span>{{ 'Keamanan' if current_lang == 'id' else 'Security' }}</span></span>
+        </a>
+        <a href="/alerts" data-route="/alerts" id="btnAlertsMgr" class="ms-menu-item" role="menuitem">
+          <span class="ms-menu-left"><span>🔔</span><span>{{ 'Peringatan' if current_lang == 'id' else 'Alerts' }}</span></span>
+        </a>
+      </div>
+    </div>
+
+    <span class="ms-grow"></span>
+
+    <!-- Contextual Save Button (visible in Editor & docked scene modules) -->
+    <button type="button" id="btnSavePlan" class="ms-nav-btn ms-nav-btn-primary" style="display:none;" title="{{ 'Simpan Denah 3D ke Database' if current_lang == 'id' else 'Save 3D Floor Plan to Database' }}">
+      <span>💾</span>
+      <span class="ms-hide-sm">{{ 'Simpan' if current_lang == 'id' else 'Save' }}</span>
+    </button>
+
+    <!-- Contextual 3D View Options Popover -->
+    <div id="ms3dOptsWrap" class="ms-menu-wrap">
+      <button type="button" id="btn3dOpts" class="ms-nav-btn ms-nav-btn-icon" aria-haspopup="true" aria-expanded="false" title="{{ 'Opsi Tampilan 3D' if current_lang == 'id' else '3D View Options' }}">⚙</button>
+      <div id="ms3dOptsMenu" class="ms-dropdown right ms-3d-opts-pop">
+        <div class="ms-dropdown-label">{{ 'Pengaturan Tampilan 3D' if current_lang == 'id' else '3D View Settings' }}</div>
+        <div class="ms-3d-opt-row">
+          <label for="ms3dStyleSelect">🎨 {{ 'Gaya 3D' if current_lang == 'id' else '3D Style' }}</label>
+          <span class="fp3d-style-pick" style="min-width:140px;">
+            <select id="ms3dStyleSelect" class="ms-select" style="min-height:30px;padding:4px 8px;font-size:12.5px;" aria-label="3D Style">
+              <option value="neon">Neon</option>
+              <option value="day">Day</option>
+              <option value="house">House</option>
+            </select>
+          </span>
+        </div>
+        <div class="ms-3d-opt-row">
+          <label for="ms3dQualitySelect">⚡ {{ 'Kualitas' if current_lang == 'id' else 'Quality' }}</label>
+          <select id="ms3dQualitySelect" class="ms-select" style="width:140px;min-height:30px;padding:4px 8px;font-size:12.5px;">
+            <option value="auto">Auto</option>
+            <option value="low">Low</option>
+            <option value="high">High</option>
+          </select>
+        </div>
+        <div class="ms-3d-opt-row">
+          <label for="ms3dMarkersSelect">📍 {{ 'Penanda' if current_lang == 'id' else 'Markers' }}</label>
+          <select id="ms3dMarkersSelect" class="ms-select" style="width:140px;min-height:30px;padding:4px 8px;font-size:12.5px;">
+            <option value="none">None</option>
+            <option value="room">Room</option>
+            <option value="important">Important</option>
+            <option value="all">All</option>
+          </select>
+        </div>
+        <div class="ms-3d-opt-row">
+          <label for="ms3dGlassWalls">🪟 {{ 'Transparansi Dinding' if current_lang == 'id' else 'Glass Walls' }}</label>
+          <input id="ms3dGlassWalls" type="range" min="0" max="100" step="5" value="20" style="width:130px;">
+        </div>
+        <div class="ms-3d-opt-row">
+          <label>📊 FPS</label>
+          <button type="button" id="ms3dFpsToggle" class="ms-btn ms-btn-sm" aria-pressed="false">Toggle FPS</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Admin Dropdown -->
+    <div class="ms-menu-wrap">
+      <button type="button" id="btnAdminMenu" class="ms-nav-btn" aria-haspopup="menu" aria-expanded="false">
+        <span>⚙️</span>
+        <span class="ms-hide-sm">Admin</span>
+        <span style="font-size:10px;opacity:0.75;">▾</span>
+      </button>
+      <div id="msAdminMenu" class="ms-dropdown right" role="menu">
+        <a href="/admin/users" data-route="/admin/users" id="btnNavUsers" class="ms-menu-item" role="menuitem">
+          <span class="ms-menu-left"><span>👥</span><span>{{ 'Pengguna & Peran' if current_lang == 'id' else 'Users & Roles' }}</span></span>
+        </a>
+        <a href="/admin/settings" data-route="/admin/settings" id="btnNavSettings" class="ms-menu-item" role="menuitem">
+          <span class="ms-menu-left"><span>⚙️</span><span>{{ 'Pengaturan' if current_lang == 'id' else 'Settings' }}</span></span>
+        </a>
+        <a href="/admin/audit" data-route="/admin/audit" id="btnNavAudit" class="ms-menu-item" role="menuitem">
+          <span class="ms-menu-left"><span>📋</span><span>{{ 'Log Audit' if current_lang == 'id' else 'Audit Logs' }}</span></span>
+        </a>
+      </div>
+    </div>
+
+    <!-- Theme Toggle -->
+    <button type="button" id="btnThemeToggle" class="ms-nav-btn ms-nav-btn-icon" onclick="toggleTheme()" title="{{ _('theme') }}">
+      <span id="themeIcon">{{ '☀️' if current_theme == 'light' else '🌙' }}</span>
+    </button>
+
+    <!-- Language Switcher -->
+    <label class="ms-nav-btn ms-hide-md" title="Language / Bahasa" style="padding:0 8px;">
+      <span aria-hidden="true">🌐</span>
+      <select id="langSwitcher" aria-label="Language" onchange="switchLanguage(this.value)" style="border:none;background:transparent;color:inherit;font:inherit;cursor:pointer;outline:none;">
+        <option value="en" style="background:var(--bg-surface);color:var(--text-main);" {% if current_lang == 'en' %}selected{% endif %}>EN</option>
+        <option value="id" style="background:var(--bg-surface);color:var(--text-main);" {% if current_lang == 'id' %}selected{% endif %}>ID</option>
+      </select>
+    </label>
+
+    <!-- User Menu -->
+    <div class="ms-menu-wrap">
+      <button type="button" id="btnUserMenu" class="ms-nav-btn" aria-haspopup="menu" aria-expanded="false">
+        <span>👤</span>
+        <span class="ms-hide-md">{{ current_user.username if current_user else 'User' }}</span>
+      </button>
+      <div id="msUserMenu" class="ms-dropdown right" role="menu">
+        <div class="ms-dropdown-label">{{ current_user.username if current_user else 'User' }}</div>
+        <button type="button" class="ms-menu-item" onclick="toggleTheme()" role="menuitem">
+          <span class="ms-menu-left"><span>🌓</span><span>{{ 'Ganti Tema' if current_lang == 'id' else 'Switch Theme' }}</span></span>
+        </button>
+        <div class="ms-menu-sep"></div>
+        <button type="button" class="ms-menu-item" onclick="handleLogout()" role="menuitem" style="color:var(--accent-danger);">
+          <span class="ms-menu-left"><span>⏻</span><span>{{ _('logout') }}</span></span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="ms-body">
+    <!-- Persistent 3D / 2D Stage (never unmounted between routes!) -->
+    <div class="ms-stage monits-viewport-container">
+      <neonplan3d-panel id="monitPanel"></neonplan3d-panel>
+    </div>
+
+    <!-- Unified Docked Right Panel (same geometry, grip, collapse & pin as native .fp3d-side) -->
+    <aside id="monitsDock" class="ms-dock" aria-label="Module Dock">
+      <div class="ms-dock-grip" title="Resize panel"></div>
+      <div class="ms-dock-head">
+        <div id="msDockTitle" class="ms-dock-title"></div>
+        <div class="ms-dock-controls">
+          <button type="button" id="msDockPinBtn" class="ms-btn ms-btn-sm" aria-pressed="true" title="Pin docked beside scene">📌 Pinned</button>
+          <button type="button" id="msDockCollapseBtn" class="ms-btn ms-btn-sm" title="Collapse panel">Collapse ›</button>
+        </div>
+      </div>
+      <div id="msDockTabs" class="ms-dock-tabs" style="display:none;"></div>
+      <div id="msDockBody" class="ms-dock-body"></div>
+      <div id="msDockFoot" class="ms-dock-foot" style="display:none;"></div>
+    </aside>
+
+    <!-- Collapsed Right Rail Strip -->
+    <div id="monitsDockStrip" class="ms-dock-strip">
+      <button type="button" id="msDockExpandBtn" class="ms-btn ms-btn-sm" title="Expand panel">‹</button>
+    </div>
+
+    <!-- Full-Width Workspace View (Users, Settings, Audit, Racks, Security, Alerts inside the SAME shell) -->
+    <section id="monitsWorkspace" class="ms-workspace" aria-label="Workspace View">
+      <div id="monitsWorkspaceInner" class="ms-workspace-inner"></div>
+    </section>
+  </div>
 </div>
 
 <!-- Drawer 1: Place New Temp/Humidity Sensor, Edit DB Sensors & Virtual Lights -->
@@ -1106,70 +1248,21 @@
       style.id = "monits-integrated-layout";
       style.textContent = `
         :host {
-          height: 100vh !important;
-          max-height: 100vh !important;
+          height: 100% !important;
+          max-height: 100% !important;
           display: flex !important;
           flex-direction: column !important;
         }
         .fp3d-app {
-          height: 100vh !important;
+          height: 100% !important;
           display: flex !important;
           flex-direction: column !important;
           background: var(--fp3d-bg) !important;
           color: var(--fp3d-text) !important;
         }
+        /* Internal NeonPlan3D header hidden — superseded by ONE unified #monitsTopbar */
         .fp3d-header {
-          display: flex !important;
-          align-items: center !important;
-          gap: 6px !important;
-          padding: 6px 12px !important;
-          min-height: 48px !important;
-          flex-wrap: wrap !important;
-          background: var(--fp3d-chrome) !important;
-          border-bottom: 1px solid var(--fp3d-line) !important;
-          color: var(--fp3d-text) !important;
-        }
-        .fp3d-header > h1 {
-          font-size: 16px !important;
-          margin: 0 4px 0 4px !important;
-          white-space: nowrap !important;
-        }
-        .fp3d-header > .fp3d-seg,
-        .fp3d-header > fp3d-plan-picker,
-        .fp3d-header > .fp3d-opts-btn {
-          flex-shrink: 0 !important;
-          white-space: nowrap !important;
-        }
-        .fp3d-header > .fp3d-opts-btn {
-          order: 3 !important;
-        }
-        .fp3d-header > .fp3d-seg:last-of-type {
-          order: 4 !important;
-        }
-        .fp3d-header > .fp3d-view-opts.fp3d-opts-open {
-          order: 5 !important;
-          width: 100% !important;
-          padding-top: 6px !important;
-          border-top: 1px solid var(--fp3d-line) !important;
-        }
-        @media (max-width: 960px) {
-          .fp3d-header {
-            gap: 6px !important;
-            padding: 6px 10px !important;
-          }
-          .fp3d-header > .fp3d-grow {
-            display: none !important;
-          }
-        }
-        @media (max-width: 640px) {
-          .fp3d-header > h1 {
-            font-size: 14px !important;
-          }
-          .fp3d-header .fp3d-seg button,
-          .fp3d-header .fp3d-opts-btn {
-            padding: 5px 8px !important;
-            font-size: 12px !important;
-          }
+          display: none !important;
         }
         .fp3d-stage-wrap {
           flex: 1 !important;
@@ -2540,10 +2633,11 @@
 
   async function init() {
     try {
-      await import("/static/neonplan3d/neonplan3d.js?v=20261125c");
+      await import("/static/neonplan3d/neonplan3d.js?v=20261217a");
 
       const panel = document.getElementById("monitPanel");
       if (panel) {
+        styleIntegratedPanel();
         const hass = await createNextFloorHass({
           lang: currentLang,
           isAdmin: {{ 'true' if current_user and current_user.is_admin else 'false' }},
@@ -2554,6 +2648,17 @@
     panel.narrow = window.innerWidth < 870;
     window.nfPanel = panel;
     renderSecurityAlertOverlay();
+
+    // Initialize ONE unified shell + History API router (zero full-page reloads!)
+    if (typeof window.MonitsShellInit === "function") {
+      window.MonitsShellInit({
+        lang: currentLang,
+        appName: "{{ app_name|default('Server_Monits') }}",
+        isAdmin: {{ 'true' if current_user and current_user.is_admin else 'false' }},
+        permissions: {{ (current_user.permissions if current_user and current_user.permissions else []) | tojson }},
+        initialRoute: "{{ initial_route|default('/') }}",
+      });
+    }
 
     setInterval(() => {
       styleIntegratedPanel();
