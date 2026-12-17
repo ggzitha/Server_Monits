@@ -868,6 +868,63 @@ async def save_3d_building(
     }
 
 
+def _infer_decimal_places(values: List[Any]) -> int:
+    """Detect the maximum natural decimal precision (0..2) present in DB numeric values."""
+    max_dec = 0
+    for v in values:
+        if v is None:
+            continue
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            continue
+        rounded = round(f, 2)
+        s = f"{rounded:.2f}".rstrip("0").rstrip(".")
+        if "." in s:
+            max_dec = max(max_dec, len(s.split(".", 1)[1]))
+            if max_dec >= 2:
+                return 2
+    return max_dec
+
+
+def _compute_24h_stats(readings: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Compute exact 24h min/max/mean/latest & natural DB decimal precision over ALL readings."""
+    temps = []
+    hums = []
+    for r in readings:
+        t = r.get("temperature")
+        h = r.get("humidity")
+        if t is not None:
+            try:
+                temps.append(float(t))
+            except (TypeError, ValueError):
+                pass
+        if h is not None:
+            try:
+                hums.append(float(h))
+            except (TypeError, ValueError):
+                pass
+
+    def _summarize(vals: List[float]) -> Optional[Dict[str, Any]]:
+        if not vals:
+            return None
+        dec = _infer_decimal_places(vals)
+        mean_val = sum(vals) / len(vals)
+        return {
+            "min": round(min(vals), dec) if dec > 0 else int(round(min(vals))),
+            "max": round(max(vals), dec) if dec > 0 else int(round(max(vals))),
+            "mean": round(mean_val, dec) if dec > 0 else int(round(mean_val)),
+            "latest": round(vals[-1], dec) if dec > 0 else int(round(vals[-1])),
+            "decimals": dec,
+            "count": len(vals),
+        }
+
+    return {
+        "temperature": _summarize(temps),
+        "humidity": _summarize(hums),
+    }
+
+
 @router.get("/{identifier}/history")
 async def get_sensor_history(
     identifier: str,
@@ -940,10 +997,31 @@ async def get_sensor_history(
                     pass
 
             if ordered_readings:
-                # Evenly downsample across the full time window so the entire 24h range is preserved
+                stats = _compute_24h_stats(ordered_readings)
+                latest_t = stats["temperature"]["latest"] if stats["temperature"] else None
+                latest_h = stats["humidity"]["latest"] if stats["humidity"] else None
+
+                # Keep Sensor.current_temperature / current_humidity synchronized with latest live SQL reading
+                changed = False
+                if latest_t is not None and sensor.current_temperature != latest_t:
+                    sensor.current_temperature = float(latest_t)
+                    changed = True
+                if latest_h is not None and sensor.current_humidity != latest_h:
+                    sensor.current_humidity = float(latest_h)
+                    changed = True
+                if changed:
+                    sensor.status = "online"
+                    sensor.last_seen = datetime.now(timezone.utc)
+                    try:
+                        await db.commit()
+                    except Exception:
+                        await db.rollback()
+
+                # Evenly downsample across the full time window while ALWAYS preserving the exact latest reading
                 if len(ordered_readings) > max_rows:
                     step = (len(ordered_readings) - 1) / float(max_rows - 1)
                     sampled = [ordered_readings[round(i * step)] for i in range(max_rows)]
+                    sampled[-1] = ordered_readings[-1]
                 else:
                     sampled = ordered_readings
                 return {
@@ -952,6 +1030,9 @@ async def get_sensor_history(
                     "name": sensor.name,
                     "status": sensor.status,
                     "source": "external_sql",
+                    "latest_temperature": latest_t if latest_t is not None else sensor.current_temperature,
+                    "latest_humidity": latest_h if latest_h is not None else sensor.current_humidity,
+                    "stats": stats,
                     "readings": sampled,
                 }
 
@@ -959,10 +1040,21 @@ async def get_sensor_history(
         select(TelemetryReading)
         .where(TelemetryReading.sensor_id == sensor.id)
         .order_by(TelemetryReading.timestamp.desc())
-        .limit(min(limit, 200))
+        .limit(min(limit, 500))
     )
     rows = list((await db.execute(q)).scalars().all())
     rows.reverse()
+
+    serialized_rows = [
+        {
+            "timestamp": r.timestamp.isoformat() if r.timestamp else None,
+            "temperature": r.temperature,
+            "humidity": r.humidity,
+            "raw_data": r.raw_data or {},
+        }
+        for r in rows
+    ]
+    stats = _compute_24h_stats(serialized_rows)
 
     return {
         "sensor_id": sensor.id,
@@ -970,15 +1062,10 @@ async def get_sensor_history(
         "name": sensor.name,
         "status": sensor.status,
         "source": "local_db",
-        "readings": [
-            {
-                "timestamp": r.timestamp.isoformat() if r.timestamp else None,
-                "temperature": r.temperature,
-                "humidity": r.humidity,
-                "raw_data": r.raw_data or {},
-            }
-            for r in rows
-        ],
+        "latest_temperature": sensor.current_temperature,
+        "latest_humidity": sensor.current_humidity,
+        "stats": stats,
+        "readings": serialized_rows,
     }
 
 

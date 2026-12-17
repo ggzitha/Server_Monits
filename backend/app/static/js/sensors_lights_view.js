@@ -36,19 +36,28 @@
     return { x: Math.round((sx / poly.length) * 10) / 10, z: Math.round((sz / poly.length) * 10) / 10 };
   }
 
+  function fmtExact(val) {
+    if (val === null || val === undefined || val === "") return "—";
+    if (typeof window.monitsApi?.formatDbNumber === "function") {
+      return window.monitsApi.formatDbNumber(val);
+    }
+    const n = Number(val);
+    return Number.isFinite(n) ? String(Math.round(n * 100) / 100) : "—";
+  }
+
   function formatSensorValue(s) {
     const t = (s.sensor_type || "thermohygrometer").toLowerCase();
     if (t === "thermohygrometer") {
-      const tc = s.current_temperature != null ? `${Number(s.current_temperature).toFixed(1)}°C` : "—";
-      const rh = s.current_humidity != null ? `${Number(s.current_humidity).toFixed(0)}%` : "—";
+      const tc = s.current_temperature != null ? `${fmtExact(s.current_temperature)}°C` : "—";
+      const rh = s.current_humidity != null ? `${fmtExact(s.current_humidity)}%` : "—";
       return `${tc} · ${rh}`;
     }
-    if (t === "thermometer") return s.current_temperature != null ? `${Number(s.current_temperature).toFixed(1)}°C` : "—";
-    if (t === "hygrometer") return s.current_humidity != null ? `${Number(s.current_humidity).toFixed(1)}%RH` : "—";
-    if (t === "power_meter") return s.power_kw != null ? `${Number(s.power_kw).toFixed(2)} kW` : "—";
-    if (t === "ammeter") return s.amperes != null ? `${Number(s.amperes).toFixed(1)} A` : "—";
-    if (t === "voltmeter") return s.volts != null ? `${Number(s.volts).toFixed(1)} V` : "—";
-    return s.current_temperature != null ? `${Number(s.current_temperature).toFixed(1)}°C` : "—";
+    if (t === "thermometer") return s.current_temperature != null ? `${fmtExact(s.current_temperature)}°C` : "—";
+    if (t === "hygrometer") return s.current_humidity != null ? `${fmtExact(s.current_humidity)}%RH` : "—";
+    if (t === "power_meter") return s.power_kw != null ? `${fmtExact(s.power_kw)} kW` : "—";
+    if (t === "ammeter") return s.amperes != null ? `${fmtExact(s.amperes)} A` : "—";
+    if (t === "voltmeter") return s.volts != null ? `${fmtExact(s.volts)} V` : "—";
+    return s.current_temperature != null ? `${fmtExact(s.current_temperature)}°C` : "—";
   }
 
   function buildMiniHistorySvg(readings = []) {

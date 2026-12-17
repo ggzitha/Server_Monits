@@ -6,6 +6,7 @@ import {
   DEMO_STATES,
   DEMO_PICTURES
 } from "/static/neonplan3d/demo-data.js";
+import { getOfficeFacilityPacks } from "/static/neonplan3d/office-packs.js?v=20261217b";
 
 // =========================================================================
 // 1. OUTBOUND NETWORK FIREWALL: ZERO EXTERNAL CALLS / 100% AIR-GAPPED
@@ -331,11 +332,51 @@ export async function createNextFloorHass(options = {}) {
     return Date.parse(withTz);
   }
 
-  function build24hSeriesForSensor(s, dbReadings = []) {
-    const baseT = Number(s?.current_temperature ?? 21.5);
-    const baseH = Number(s?.current_humidity ?? 45.0);
+  // Exact DB decimal formatter: preserves exact natural decimal precision (0..2) from DB values
+  // e.g. 21.22 -> "21.22", 21.7 -> "21.7", 63 -> "63" (no forced .0/.00, no IEEE-754 float noise)
+  function detectDbDecimals(values = []) {
+    let maxDec = 0;
+    for (const v of values) {
+      if (v === null || v === undefined || v === "") continue;
+      const n = Number(v);
+      if (!Number.isFinite(n)) continue;
+      const clean = String(Math.round(n * 100) / 100);
+      const dot = clean.indexOf(".");
+      if (dot >= 0) {
+        maxDec = Math.max(maxDec, clean.length - dot - 1);
+        if (maxDec >= 2) return 2;
+      }
+    }
+    return maxDec;
+  }
+
+  function formatDbNumber(val, maxDec = null) {
+    if (val === null || val === undefined || val === "") return "—";
+    const n = Number(val);
+    if (!Number.isFinite(n)) return "—";
+    if (typeof maxDec === "number" && maxDec >= 0) {
+      const p = Math.min(2, Math.max(0, Math.round(maxDec)));
+      const factor = Math.pow(10, p);
+      return String(Math.round(n * factor) / factor);
+    }
+    return String(Math.round(n * 100) / 100);
+  }
+
+  function build24hSeriesForSensor(s, dbReadings = [], backendStats = null, isExternalSql = false) {
     const validT = dbReadings.map(r => r.temperature).filter(v => v !== null && v !== undefined && Number.isFinite(Number(v))).map(Number);
     const validH = dbReadings.map(r => r.humidity).filter(v => v !== null && v !== undefined && Number.isFinite(Number(v))).map(Number);
+    const latestFromReadingsT = validT.length > 0 ? validT[validT.length - 1] : null;
+    const latestFromReadingsH = validH.length > 0 ? validH[validH.length - 1] : null;
+    const sensorCurT = s?.current_temperature !== null && s?.current_temperature !== undefined ? Number(s.current_temperature) : null;
+    const sensorCurH = s?.current_humidity !== null && s?.current_humidity !== undefined ? Number(s.current_humidity) : null;
+    // External SQL: latest SQL row is live truth; Local DB: Sensor.current_* is live truth (fallback to latest row)
+    const liveT = isExternalSql ? (latestFromReadingsT ?? sensorCurT) : (sensorCurT ?? latestFromReadingsT);
+    const liveH = isExternalSql ? (latestFromReadingsH ?? sensorCurH) : (sensorCurH ?? latestFromReadingsH);
+    const baseT = liveT ?? 21.5;
+    const baseH = liveH ?? 45.0;
+
+    const tempDecimals = backendStats?.temperature?.decimals ?? detectDbDecimals([...validT, baseT]);
+    const humDecimals = backendStats?.humidity?.decimals ?? detectDbDecimals([...validH, baseH]);
 
     // Build 24 points for the 24h chart from real DB readings when available
     const tempPts = [];
@@ -358,14 +399,19 @@ export async function createNextFloorHass(options = {}) {
       let hVal = baseH;
       let tsMs = nowMs - (23 - i) * 3600000;
       if (dbReadings.length > 0) {
-        const rIdx = dbReadings.length === 1 ? 0 : Math.min(dbReadings.length - 1, Math.round((i / 23) * (dbReadings.length - 1)));
+        const rIdx = dbReadings.length === 1 ? 0 : (i === 23 ? dbReadings.length - 1 : Math.min(dbReadings.length - 1, Math.round((i / 23) * (dbReadings.length - 1))));
         const rObj = dbReadings[rIdx];
         if (rObj?.timestamp) {
           const parsed = parseDbTimestampMs(rObj.timestamp);
           if (Number.isFinite(parsed)) tsMs = parsed;
         }
-        if (hasRealT) tVal = rObj?.temperature !== null && rObj?.temperature !== undefined ? Number(rObj.temperature) : validT[Math.min(validT.length - 1, rIdx)] ?? baseT;
-        if (hasRealH) hVal = rObj?.humidity !== null && rObj?.humidity !== undefined ? Number(rObj.humidity) : validH[Math.min(validH.length - 1, rIdx)] ?? baseH;
+        if (i === 23) {
+          if (liveT !== null) tVal = liveT;
+          if (liveH !== null) hVal = liveH;
+        } else {
+          if (hasRealT) tVal = rObj?.temperature !== null && rObj?.temperature !== undefined ? Number(rObj.temperature) : validT[Math.min(validT.length - 1, rIdx)] ?? baseT;
+          if (hasRealH) hVal = rObj?.humidity !== null && rObj?.humidity !== undefined ? Number(rObj.humidity) : validH[Math.min(validH.length - 1, rIdx)] ?? baseH;
+        }
       }
       tempPts.push(tVal);
       humPts.push(hVal);
@@ -373,16 +419,19 @@ export async function createNextFloorHass(options = {}) {
         timeLabel: fmtTime(tsMs),
         fullTime: fmtFull(tsMs),
         temp: Math.round(tVal * 100) / 100,
-        hum: Math.round(hVal * 100) / 100
+        hum: Math.round(hVal * 100) / 100,
+        tempStr: formatDbNumber(tVal, tempDecimals),
+        humStr: formatDbNumber(hVal, humDecimals)
       });
     }
 
-    const minTemp = Math.min(...tempPts);
-    const maxTemp = Math.max(...tempPts);
-    const avgTemp = tempPts.reduce((a, b) => a + b, 0) / tempPts.length;
-    const minHum = Math.min(...humPts);
-    const maxHum = Math.max(...humPts);
-    const avgHum = humPts.reduce((a, b) => a + b, 0) / humPts.length;
+    // Compute exact 24h min / max / mean across ALL raw DB readings (preferring un-downsampled backendStats)
+    const minTemp = backendStats?.temperature?.min ?? (validT.length ? Math.min(...validT) : Math.min(...tempPts));
+    const maxTemp = backendStats?.temperature?.max ?? (validT.length ? Math.max(...validT) : Math.max(...tempPts));
+    const avgTemp = backendStats?.temperature?.mean ?? (validT.length ? validT.reduce((a, b) => a + b, 0) / validT.length : tempPts.reduce((a, b) => a + b, 0) / tempPts.length);
+    const minHum = backendStats?.humidity?.min ?? (validH.length ? Math.min(...validH) : Math.min(...humPts));
+    const maxHum = backendStats?.humidity?.max ?? (validH.length ? Math.max(...validH) : Math.max(...humPts));
+    const avgHum = backendStats?.humidity?.mean ?? (validH.length ? validH.reduce((a, b) => a + b, 0) / validH.length : humPts.reduce((a, b) => a + b, 0) / humPts.length);
 
     // Normalized visual curves (0..100 scale) anchored to real min/max
     const tSpan = Math.max(0.5, maxTemp - minTemp);
@@ -395,6 +444,10 @@ export async function createNextFloorHass(options = {}) {
       chartPoints,
       tempPts,
       humPts,
+      latestTemp: liveT,
+      latestHum: liveH,
+      tempDecimals,
+      humDecimals,
       minTemp,
       maxTemp,
       avgTemp,
@@ -414,15 +467,48 @@ export async function createNextFloorHass(options = {}) {
       const res = await fetch(`/api/v1/sensors/${encodeURIComponent(identifier)}/history?limit=${lim}&hours=${hours}`);
       if (res.ok) {
         const data = await res.json();
+        const isExtSql = data.source === "external_sql";
         const s = dbSensorsCache.find(item => item.identifier === identifier) || {
           identifier,
           name: data.name || identifier,
-          current_temperature: data.readings?.at(-1)?.temperature ?? 21.5,
-          current_humidity: data.readings?.at(-1)?.humidity ?? 45.0
+          current_temperature: data.latest_temperature ?? data.readings?.at(-1)?.temperature ?? 21.5,
+          current_humidity: data.latest_humidity ?? data.readings?.at(-1)?.humidity ?? 45.0
         };
-        const built = build24hSeriesForSensor(s, data.readings || []);
+        const readings = data.readings || [];
+        const built = build24hSeriesForSensor(s, readings, data.stats || null, isExtSql);
         built.hours = hours;
         sensorHistoryCache[identifier] = built;
+
+        // Keep live gauges, readings, and statesMap 100% synced with latest live DB/SQL reading
+        const latestT = data.latest_temperature ?? built.latestTemp;
+        const latestH = data.latest_humidity ?? built.latestHum;
+        if (s && (latestT !== null && latestT !== undefined || latestH !== null && latestH !== undefined)) {
+          let synced = false;
+          if (latestT !== null && latestT !== undefined && Number.isFinite(Number(latestT))) {
+            if (s.current_temperature !== Number(latestT)) {
+              s.current_temperature = Number(latestT);
+              synced = true;
+            }
+            const tempId = `sensor.${identifier}_temp`;
+            if (statesMap[tempId]) {
+              statesMap[tempId] = { ...statesMap[tempId], state: String(latestT) };
+            }
+          }
+          if (latestH !== null && latestH !== undefined && Number.isFinite(Number(latestH))) {
+            if (s.current_humidity !== Number(latestH)) {
+              s.current_humidity = Number(latestH);
+              synced = true;
+            }
+            const humId = `sensor.${identifier}_humidity`;
+            if (statesMap[humId]) {
+              statesMap[humId] = { ...statesMap[humId], state: String(latestH) };
+            }
+          }
+          if (synced) {
+            window.dispatchEvent(new CustomEvent("monits-sensors-changed", { detail: { identifier } }));
+          }
+        }
+
         return sensorHistoryCache[identifier];
       }
     } catch (e) {}
@@ -803,13 +889,19 @@ export async function createNextFloorHass(options = {}) {
     };
 
     if (!isTT) {
-      const temp = s.current_temperature !== null && s.current_temperature !== undefined ? Number(s.current_temperature) : null;
-      const humidity = s.current_humidity !== null && s.current_humidity !== undefined ? Number(s.current_humidity) : null;
+      // Single live source of truth: prefer latest history reading when available so gauge === reading === chart latest point
+      const temp = cached.latestTemp !== null && cached.latestTemp !== undefined
+        ? Number(cached.latestTemp)
+        : (s.current_temperature !== null && s.current_temperature !== undefined ? Number(s.current_temperature) : null);
+      const humidity = cached.latestHum !== null && cached.latestHum !== undefined
+        ? Number(cached.latestHum)
+        : (s.current_humidity !== null && s.current_humidity !== undefined ? Number(s.current_humidity) : null);
+      const lastPt = cached.chartPoints?.[cached.chartPoints.length - 1];
       return {
         isTimeTravel: false,
         targetMs,
-        cursorTimeLabel: fmtTime(targetMs),
-        cursorFullTime: fmtFull(targetMs),
+        cursorTimeLabel: lastPt?.timeLabel || fmtTime(targetMs),
+        cursorFullTime: lastPt?.fullTime || fmtFull(targetMs),
         cursorIndex: 23,
         temp,
         humidity,
@@ -891,6 +983,13 @@ export async function createNextFloorHass(options = {}) {
     chartPoints[cursorIndex].fullTime = fmtFull(targetMs);
     chartPoints[cursorIndex].timeLabel = fmtTime(targetMs);
 
+    const tempDecimals = detectDbDecimals([...tempPts, temp]);
+    const humDecimals = detectDbDecimals([...humPts, humidity]);
+    for (let i = 0; i < chartPoints.length; i++) {
+      chartPoints[i].tempStr = formatDbNumber(chartPoints[i].temp, tempDecimals);
+      chartPoints[i].humStr = formatDbNumber(chartPoints[i].hum, humDecimals);
+    }
+
     const minTemp = Math.min(...tempPts);
     const maxTemp = Math.max(...tempPts);
     const avgTemp = tempPts.reduce((a, b) => a + b, 0) / tempPts.length;
@@ -916,6 +1015,8 @@ export async function createNextFloorHass(options = {}) {
         tempPts,
         humPts,
         chartPoints,
+        tempDecimals,
+        humDecimals,
         minTemp,
         maxTemp,
         avgTemp,
@@ -933,6 +1034,8 @@ export async function createNextFloorHass(options = {}) {
     const hist = resolved.hist;
     const temp = resolved.temp;
     const humidity = resolved.humidity;
+    const tempDecimals = hist.tempDecimals ?? detectDbDecimals([temp, hist.minTemp, hist.maxTemp]);
+    const humDecimals = hist.humDecimals ?? detectDbDecimals([humidity, hist.minHum, hist.maxHum]);
     const anchor = findSensor3DAnchor(s, b);
     const cleanTitle = (s.name || s.identifier)
       .replace("Thermohygrograph", "")
@@ -948,6 +1051,8 @@ export async function createNextFloorHass(options = {}) {
       at: anchor,
       temp: temp ?? 0,
       humidity: humidity ?? 0,
+      tempStr: temp !== null ? formatDbNumber(temp) : "—",
+      humStr: humidity !== null ? formatDbNumber(humidity) : "—",
       hasTemp: temp !== null,
       hasHum: humidity !== null,
       noData: resolved.noData,
@@ -966,6 +1071,12 @@ export async function createNextFloorHass(options = {}) {
       minHum: hist.minHum,
       maxHum: hist.maxHum,
       avgHum: hist.avgHum,
+      minTempStr: formatDbNumber(hist.minTemp),
+      maxTempStr: formatDbNumber(hist.maxTemp),
+      avgTempStr: formatDbNumber(hist.avgTemp, tempDecimals),
+      minHumStr: formatDbNumber(hist.minHum),
+      maxHumStr: formatDbNumber(hist.maxHum),
+      avgHumStr: formatDbNumber(hist.avgHum, humDecimals),
       tempPts: hist.tempPts,
       humPts: hist.humPts,
       chartPoints: hist.chartPoints,
@@ -1136,6 +1247,9 @@ export async function createNextFloorHass(options = {}) {
       if (type === "nextfloor/building/save" || type === "neonplan3d/building/save") {
         revision += 1;
         await persistBuildingToDatabase(msg.building);
+        if (window.nfPanel?.data) {
+          window.nfPanel.data.building = structuredClone(building);
+        }
         pushHassToPanel();
         for (const cb of listeners) cb({ revision });
         return { revision };
@@ -1200,7 +1314,7 @@ export async function createNextFloorHass(options = {}) {
             }
           ],
           main: "main",
-          packs: [DEMO_PACK],
+          packs: [DEMO_PACK, ...getOfficeFacilityPacks(activeLang)],
           server_monits: {
             sensors: structuredClone(dbSensorsCache),
             racks: structuredClone(racksCache),
@@ -1236,10 +1350,10 @@ export async function createNextFloorHass(options = {}) {
         };
       }
 
-      // 3. Pro Equipment & Cabling Packs
+      // 3. Built-in Data Center, Office, HVAC, Power & IT Furniture Packs
       if (type === "nextfloor/packs/list" || type === "neonplan3d/packs/list") {
         return {
-          packs: [DEMO_PACK]
+          packs: [DEMO_PACK, ...getOfficeFacilityPacks(activeLang)]
         };
       }
 
@@ -1621,41 +1735,61 @@ export async function createNextFloorHass(options = {}) {
       const tt = activeTimeTravelState;
       return resolveSensorStateAtTime(s, tt?.hass || hass, tt ? { t: tt.t } : null);
     },
-    buildFloorHeatmapCanvas(floor, heatMode, hassObj = null) {
-      if (!floor || !Array.isArray(floor.rooms) || !floor.rooms.length) return null;
+    formatDbNumber,
+    getHeatmapSourcesForFloor(floor, heatMode, hassObj = null) {
+      if (!floor) return [];
+      const targetB = window.nfPanel?.data?.building || building;
       const hStates = (hassObj && hassObj.states) || statesMap;
-
-      // 1. Collect spatial sources on this floor
       const sources = [];
-      if (heatMode === "temperature" || heatMode === "humidity") {
+      if (heatMode === "temperature" || heatMode === "humidity" || heatMode === "co2") {
         const seen = new Set();
+        // 1. Collect from explicit floor.placements
         for (const p of floor.placements || []) {
           const eid = p.entity_id || "";
           const st = hStates[eid];
           if (!st) continue;
-          const dc = st.attributes?.device_class;
+          const dc = String(st.attributes?.device_class || "").toLowerCase();
           const isTemp = heatMode === "temperature" && (dc === "temperature" || eid.endsWith("_temp"));
           const isHum = heatMode === "humidity" && (dc === "humidity" || eid.endsWith("_humidity"));
-          if (!isTemp && !isHum) continue;
+          const isCo2 = heatMode === "co2" && (dc === "carbon_dioxide" || eid.endsWith("_co2"));
+          if (!isTemp && !isHum && !isCo2) continue;
           const val = Number(st.state);
           if (Number.isFinite(val)) {
-            sources.push({ x: Number(p.x), z: Number(p.z), value: val });
+            sources.push({ x: Number(p.x), z: Number(p.z), value: val, identifier: st.attributes?.db_identifier || eid });
             seen.add(eid);
+            if (st.attributes?.db_identifier) seen.add(st.attributes.db_identifier);
           }
         }
-        // Fallback: include any DB sensors with coordinates on this floor not yet in placements
+        // 2. Collect ALL DB sensors anchored on this floor (furniture sensor_unit_*, placement_x/z, or room)
         for (const s of dbSensorsCache) {
-          if (s.floor_id && s.floor_id !== floor.id) continue;
-          if (s.placement_x == null || s.placement_z == null) continue;
-          const eid = heatMode === "temperature" ? `sensor.${s.identifier}_temp` : `sensor.${s.identifier}_humidity`;
-          if (seen.has(eid)) continue;
-          const val = heatMode === "temperature" ? Number(s.current_temperature) : Number(s.current_humidity);
+          const eid = heatMode === "temperature"
+            ? `sensor.${s.identifier}_temp`
+            : heatMode === "humidity"
+              ? `sensor.${s.identifier}_humidity`
+              : `sensor.${s.identifier}_co2`;
+          if (seen.has(eid) || seen.has(s.identifier)) continue;
+          const anchor = findSensor3DAnchor(s, targetB);
+          const floorMatch = anchor.floorId === floor.id || ((targetB?.floors?.length || 1) === 1);
+          if (!floorMatch) continue;
+          const hist = sensorHistoryCache[s.identifier];
+          let val = NaN;
+          if (heatMode === "temperature") {
+            const rawT = hist?.latestTemp ?? s.current_temperature;
+            val = rawT !== null && rawT !== undefined ? Number(rawT) : NaN;
+          } else if (heatMode === "humidity") {
+            const rawH = hist?.latestHum ?? s.current_humidity;
+            val = rawH !== null && rawH !== undefined ? Number(rawH) : NaN;
+          } else if (heatMode === "co2") {
+            const rawC = s.co2_ppm ?? s.metadata_json?.co2_ppm ?? hStates[eid]?.state;
+            val = rawC !== null && rawC !== undefined ? Number(rawC) : NaN;
+          }
           if (Number.isFinite(val)) {
-            sources.push({ x: Number(s.placement_x), z: Number(s.placement_z), value: val });
+            sources.push({ x: Number(anchor.x), z: Number(anchor.z), value: val, identifier: s.identifier });
+            seen.add(eid);
+            seen.add(s.identifier);
           }
         }
       } else if (heatMode === "wifi") {
-        // 1a. Prefer measured Wi-Fi Survey RSSI points filtered by shared AP/SSID + Band + Channel state
         const floorSurvey = wifiSurveyPointsCache.filter(p => {
           if ((p.floor_id || "ground") !== floor.id) return false;
           if (selectedWifiSsid && p.ssid !== selectedWifiSsid) return false;
@@ -1676,7 +1810,6 @@ export async function createNextFloorHass(options = {}) {
             });
           }
         } else {
-          // 1b. Fallback: placed WiFi APs in furniture (filtered by SSID/band if matching) using path-loss model
           for (const f of floor.furniture || []) {
             const t = String(f.type || "").toLowerCase();
             if (t.includes("wifi") || t.includes("router") || t.endsWith(":ap")) {
@@ -1685,7 +1818,7 @@ export async function createNextFloorHass(options = {}) {
               sources.push({ x: Number(f.x), z: Number(f.z), txPower: -28 });
             }
           }
-          if (!sources.length && !selectedWifiSsid && !selectedWifiBand && selectedWifiChannel === null && floor.rooms.length) {
+          if (!sources.length && !selectedWifiSsid && !selectedWifiBand && selectedWifiChannel === null && (floor.rooms || []).length) {
             const apRoom = floor.rooms.find(r => (r.name || "").toLowerCase().includes("hardening") || (r.name || "").toLowerCase().includes("noc")) || floor.rooms[0];
             const pts = apRoom.points || apRoom.poly || [];
             if (pts.length) {
@@ -1696,7 +1829,21 @@ export async function createNextFloorHass(options = {}) {
           }
         }
       }
+      return sources;
+    },
+    getHeatmapSourceCount(b, heatMode, hassObj = null) {
+      const targetB = b || window.nfPanel?.data?.building || building;
+      let total = 0;
+      for (const fl of targetB?.floors || []) {
+        total += this.getHeatmapSourcesForFloor(fl, heatMode, hassObj).length;
+      }
+      return total;
+    },
+    buildFloorHeatmapCanvas(floor, heatMode, hassObj = null) {
+      if (!floor || !Array.isArray(floor.rooms) || !floor.rooms.length) return null;
 
+      // 1. Collect spatial sources on this floor (placements + all DB sensors on floor)
+      const sources = this.getHeatmapSourcesForFloor(floor, heatMode, hassObj);
       if (!sources.length) return null;
 
       // 2. Compute floor bounding box
@@ -1753,7 +1900,7 @@ export async function createNextFloorHass(options = {}) {
         }
       }
 
-      // Helper: point-in-polygon
+      // Helper: point-in-polygon + distance to room polygon boundary (for wall-mounted sensors)
       const inPoly = (px, pz, poly) => {
         let inside = false;
         for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -1765,6 +1912,46 @@ export async function createNextFloorHass(options = {}) {
         }
         return inside;
       };
+
+      const distToSeg = (px, pz, ax, az, bx, bz) => {
+        const dx = bx - ax, dz = bz - az;
+        const len2 = dx * dx + dz * dz;
+        if (len2 < 1e-9) return Math.hypot(px - ax, pz - az);
+        const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / len2));
+        return Math.hypot(px - (ax + t * dx), pz - (az + t * dz));
+      };
+
+      const inOrNearPoly = (px, pz, poly, tol = 0.45) => {
+        if (inPoly(px, pz, poly)) return true;
+        for (let i = 0; i < poly.length; i++) {
+          const [ax, az] = poly[i];
+          const [bx, bz] = poly[(i + 1) % poly.length];
+          if (distToSeg(px, pz, ax, az, bx, bz) <= tol) return true;
+        }
+        return false;
+      };
+
+      // Assign each environmental sensor strictly to its owning room (fallback to nearest room within 0.45m ONLY if outside all rooms)
+      const roomSources = roomPolys.map(() => []);
+      for (const s of sources) {
+        let owner = -1;
+        for (let r = 0; r < roomPolys.length; r++) {
+          if (inPoly(s.x, s.z, roomPolys[r])) { owner = r; break; }
+        }
+        if (owner < 0) {
+          let bestDist = 0.45;
+          for (let r = 0; r < roomPolys.length; r++) {
+            const poly = roomPolys[r];
+            for (let i = 0; i < poly.length; i++) {
+              const [ax, az] = poly[i];
+              const [bx, bz] = poly[(i + 1) % poly.length];
+              const d = distToSeg(s.x, s.z, ax, az, bx, bz);
+              if (d < bestDist) { bestDist = d; owner = r; }
+            }
+          }
+        }
+        if (owner >= 0) roomSources[owner].push(s);
+      }
 
       // Helper: count solid walls & doors crossed by segment (p1 -> p2)
       const countCrossings = (xA, zA, xB, zB) => {
@@ -1808,19 +1995,25 @@ export async function createNextFloorHass(options = {}) {
       };
 
       const TEMP_STOPS = [
-        [18, [30, 144, 255]],
-        [21, [0, 235, 255]],
-        [24, [34, 197, 94]],
-        [27, [250, 204, 21]],
-        [30, [249, 115, 22]],
-        [34, [239, 68, 68]]
+        [17, [37, 99, 235]],
+        [19.5, [0, 212, 255]],
+        [21.5, [34, 197, 94]],
+        [23.5, [250, 204, 21]],
+        [25, [249, 115, 22]],
+        [26, [239, 68, 68]]
       ];
       const HUM_STOPS = [
-        [25, [245, 158, 11]],
-        [42, [34, 197, 94]],
-        [52, [0, 235, 255]],
-        [62, [59, 130, 246]],
-        [75, [168, 85, 247]]
+        [30, [245, 158, 11]],
+        [45, [34, 197, 94]],
+        [58, [0, 212, 255]],
+        [68, [59, 130, 246]],
+        [75, [139, 92, 246]]
+      ];
+      const CO2_STOPS = [
+        [400, [34, 197, 94]],
+        [800, [250, 204, 21]],
+        [1200, [249, 115, 22]],
+        [1800, [239, 68, 68]]
       ];
       const WIFI_STOPS = [
         [-88, [239, 68, 68]],
@@ -1846,17 +2039,18 @@ export async function createNextFloorHass(options = {}) {
         const wz = z0 + ((py + 0.5) / H) * spanZ;
         for (let px = 0; px < W; px++) {
           const wx = x0 + ((px + 0.5) / W) * spanX;
-          let inside = false;
+          let roomIdx = -1;
           for (let r = 0; r < roomPolys.length; r++) {
-            if (inPoly(wx, wz, roomPolys[r])) { inside = true; break; }
+            if (inPoly(wx, wz, roomPolys[r])) { roomIdx = r; break; }
           }
           const idx = (py * W + px) * 4;
-          if (!inside) {
+          if (roomIdx < 0) {
             data[idx + 3] = 0;
             continue;
           }
 
           let rgb;
+          let alpha = 195;
           if (heatMode === "wifi") {
             if (sources[0]?.measured) {
               // Wall-aware IDW interpolation of measured Wi-Fi Survey RSSI points
@@ -1889,25 +2083,30 @@ export async function createNextFloorHass(options = {}) {
               rgb = sampleRamp(bestRssi, WIFI_STOPS);
             }
           } else {
+            // Smooth per-room IDW interpolation using only sensors inside this room (eliminates sharp doorway triangles)
+            const localSources = roomSources[roomIdx];
+            if (!localSources || !localSources.length) {
+              data[idx + 3] = 0;
+              continue;
+            }
             let wSum = 0;
             let vSum = 0;
-            for (let s = 0; s < sources.length; s++) {
-              const src = sources[s];
+            for (let s = 0; s < localSources.length; s++) {
+              const src = localSources[s];
               const d = Math.hypot(wx - src.x, wz - src.z);
-              const { walls, doors } = countCrossings(wx, wz, src.x, src.z);
-              const atten = walls > 0 ? Math.pow(0.035, walls) : (doors > 0 ? 0.45 : 1.0);
-              const w = atten / (Math.pow(d, 2.2) + 0.06);
+              const w = 1.0 / (Math.pow(d, 2.0) + 0.12);
               wSum += w;
               vSum += w * src.value;
             }
-            const val = wSum > 0 ? vSum / wSum : sources[0].value;
-            rgb = sampleRamp(val, heatMode === "humidity" ? HUM_STOPS : TEMP_STOPS);
+            const val = wSum > 0 ? vSum / wSum : localSources[0].value;
+            const ramp = heatMode === "humidity" ? HUM_STOPS : (heatMode === "co2" ? CO2_STOPS : TEMP_STOPS);
+            rgb = sampleRamp(val, ramp);
           }
 
           data[idx] = rgb[0];
           data[idx + 1] = rgb[1];
           data[idx + 2] = rgb[2];
-          data[idx + 3] = 195;
+          data[idx + 3] = alpha;
         }
       }
 
@@ -3006,6 +3205,44 @@ export async function createNextFloorHass(options = {}) {
   } catch (e) {
     // WebSocket optional fallback
   }
+
+  // Periodic live telemetry & external SQL history refresh (keeps gauges, readings, 24h charts & heatmaps real-time)
+  let liveRefreshRunning = false;
+  setInterval(async () => {
+    if (document.hidden || activeTimeTravelState || liveRefreshRunning) return;
+    liveRefreshRunning = true;
+    try {
+      const res = await fetch("/api/v1/sensors");
+      if (res.ok) {
+        const list = await res.json();
+        if (Array.isArray(list)) {
+          for (const fresh of list) {
+            const idx = dbSensorsCache.findIndex(x => x.identifier === fresh.identifier);
+            if (idx >= 0) dbSensorsCache[idx] = { ...dbSensorsCache[idx], ...fresh };
+            else dbSensorsCache.push(fresh);
+            applyDbSensorToState(fresh);
+          }
+        }
+      }
+      // Refresh live 24h history for the expanded sensor + any external SQL-backed sensors
+      const toRefresh = new Set();
+      if (expandedSensorIdentifier) toRefresh.add(expandedSensorIdentifier);
+      for (const s of dbSensorsCache) {
+        if (s.data_source_id) toRefresh.add(s.identifier);
+      }
+      for (const ident of toRefresh) {
+        await fetchSensorHistory(ident, 24);
+      }
+      pushHassToPanel();
+      const v3d = window.nfPanel?.shadowRoot?.querySelector("fp3d-view3d, nf-view3d");
+      if (v3d && v3d.heatMode && v3d.heatMode !== "none") {
+        v3d.applyTint?.();
+      }
+    } catch (_) {}
+    finally {
+      liveRefreshRunning = false;
+    }
+  }, 30000);
 
   return hass;
 }

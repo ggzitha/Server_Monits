@@ -329,18 +329,75 @@ def run_smoke_test():
             }""")
             page.wait_for_timeout(300)
 
-            # Verify no Rack Power in full card and chart is rendered inside .live-card-env-full
+            # Verify no Rack Power in full card, chart is rendered, 24h Min/Max/Mean table is rendered, and gauge === reading === chart latest point
             full_card_check = page.evaluate("""() => {
                 const v3d = document.querySelector('neonplan3d-panel').shadowRoot.querySelector('fp3d-view3d');
                 const card = v3d.shadowRoot.querySelector('.live-card-env-full');
                 const rings = card.querySelectorAll('svg.live-ring').length;
                 const hasSolarPath = !!card.querySelector('.live-day svg path.live-day-solar');
                 const hasUsePath = !!card.querySelector('.live-day svg path.live-day-use');
+                const statsTbl = card.querySelector('table.live-stats-tbl');
+                const statsRows = statsTbl ? statsTbl.querySelectorAll('tbody tr').length : 0;
+                const statsText = statsTbl?.innerText || '';
                 const text = card.innerText || '';
-                return { rings, hasSolarPath, hasUsePath, hasPowerText: text.includes('Rack Power') };
+                const ident = window.monitsApi.getActiveSensorIdentifier();
+                const desc = window.monitsApi.getSensorCardData(ident);
+                const lastPt = desc?.chartPoints?.[desc.chartPoints.length - 1];
+                const gaugeT = card.querySelector('[title="Temperature Gauge"] b')?.textContent?.trim() || '';
+                const gaugeH = card.querySelector('[title="Humidity Gauge"] b')?.textContent?.trim() || '';
+                return {
+                    rings, hasSolarPath, hasUsePath, statsRows, statsText,
+                    hasPowerText: text.includes('Rack Power'),
+                    gaugeT, gaugeH,
+                    descT: desc?.tempStr, descH: desc?.humStr,
+                    lastPtT: lastPt?.tempStr, lastPtH: lastPt?.humStr
+                };
             }""")
             if full_card_check["rings"] != 2 or not full_card_check["hasSolarPath"] or full_card_check["hasPowerText"]:
                 raise RuntimeError(f"Expected 2 rings + 24h chart + no Rack Power, got: {full_card_check}")
+            if full_card_check["statsRows"] != 2 or "Min" not in full_card_check["statsText"] or "Mean" not in full_card_check["statsText"]:
+                raise RuntimeError(f"Expected 24h Min/Max/Mean stats table below chart, got: {full_card_check}")
+            if full_card_check["gaugeT"] != f"{full_card_check['descT']}°" or full_card_check["descT"] != full_card_check["lastPtT"]:
+                raise RuntimeError(f"Gauge, reading, and chart latest point must stay 100% synced with exact DB decimals: {full_card_check}")
+
+            # Verify expanded card is NEVER cropped by viewport AND 'Size of the glass cards' scales both mini & full cards
+            scale_clamp_check = page.evaluate("""async () => {
+                const v3d = document.querySelector('neonplan3d-panel').shadowRoot.querySelector('fp3d-view3d');
+                const measure = () => {
+                    const card = v3d.shadowRoot.querySelector('.live-card-env-full');
+                    const mini = v3d.shadowRoot.querySelector('.live-card-env-mini');
+                    const st = card.parentElement.getBoundingClientRect();
+                    const cr = card.getBoundingClientRect();
+                    const mr = mini ? mini.getBoundingClientRect() : { width: 0, height: 0 };
+                    return {
+                        w: Math.round(cr.width), h: Math.round(cr.height),
+                        mw: Math.round(mr.width), mh: Math.round(mr.height),
+                        inBounds: cr.top >= st.top - 1 && cr.bottom <= st.bottom + 1 && cr.left >= st.left - 1 && cr.right <= st.right + 1,
+                        cr: { t: Math.round(cr.top), b: Math.round(cr.bottom), l: Math.round(cr.left), r: Math.round(cr.right) },
+                        st: { t: Math.round(st.top), b: Math.round(st.bottom), l: Math.round(st.left), r: Math.round(st.right) }
+                    };
+                };
+                const setSize = async (sz) => {
+                    const b = v3d.building;
+                    const holo = { ...(b.settings.roof?.hologram || { field: null, size: 1, right: 0, up: 0 }), size: sz };
+                    v3d.setPlanSettings({ roof: { ...b.settings.roof, hologram: holo } });
+                    await new Promise(r => setTimeout(r, 260));
+                };
+                const m100 = measure();
+                await setSize(0.75);
+                const m75 = measure();
+                await setSize(1.25);
+                const m125 = measure();
+                await setSize(1.0);
+                return { m100, m75, m125 };
+            }""")
+            if not (scale_clamp_check["m100"]["inBounds"] and scale_clamp_check["m75"]["inBounds"] and scale_clamp_check["m125"]["inBounds"]):
+                raise RuntimeError(f"Expanded sensor card cropped outside 3D stage bounds: {scale_clamp_check}")
+            if not (scale_clamp_check["m75"]["w"] < scale_clamp_check["m100"]["w"] < scale_clamp_check["m125"]["w"]):
+                raise RuntimeError(f"'Size of the glass cards' did not scale expanded card width: {scale_clamp_check}")
+            if not (scale_clamp_check["m75"]["mw"] < scale_clamp_check["m100"]["mw"] < scale_clamp_check["m125"]["mw"]):
+                raise RuntimeError(f"'Size of the glass cards' did not scale mini card width: {scale_clamp_check}")
+            print(f"  ✓ Glass card scaling (75%={scale_clamp_check['m75']['w']}px, 100%={scale_clamp_check['m100']['w']}px, 125%={scale_clamp_check['m125']['w']}px) & viewport anti-crop clamp verified!")
 
             # Click collapse (−) / outside to return to all Gauges-only
             page.evaluate("() => window.monitsApi.setExpandedSensor(null)")
@@ -407,10 +464,11 @@ def run_smoke_test():
                         }}
                         uniqueColors = s.size;
                     }}
-                    return {{ visible: !!mesh?.visible, uniqueColors }};
+                    const legendNone = !!v3d.shadowRoot?.querySelector('.fp3d-legend-none');
+                    return {{ visible: !!mesh?.visible, uniqueColors, legendNone }};
                 }}""")
-                if not hm_res.get("visible") or hm_res.get("uniqueColors", 0) < 3:
-                    raise RuntimeError(f"Expected multi-color spatial heatmap for '{hm}', got: {hm_res}")
+                if not hm_res.get("visible") or hm_res.get("uniqueColors", 0) < 3 or hm_res.get("legendNone"):
+                    raise RuntimeError(f"Expected multi-color spatial heatmap without 'No matching sensors' warning for '{hm}', got: {hm_res}")
                 print(f"  ✓ Spatial wall-aware heatmap '{hm}' active ({hm_res['uniqueColors']} gradient color buckets).")
             page.evaluate("() => { const v3d = document.querySelector('neonplan3d-panel').shadowRoot.querySelector('fp3d-view3d'); v3d.heatMode = 'none'; v3d.applyTint(); }")
 
@@ -481,7 +539,7 @@ def run_smoke_test():
                 tt_samples.append(snap)
                 if snap["total"] == 0 or snap["badCount"] > 0:
                     raise RuntimeError(f"Time Travel had invalid sensor readings at frac={frac}: {snap}")
-                expected_ring = f"{float(snap['pillState']):.1f}°"
+                expected_ring = page.evaluate(f"(v) => window.monitsApi.formatDbNumber(v) + '°'", snap["pillState"])
                 if snap["ringText"] != expected_ring or not snap["hasTtCursor"]:
                     raise RuntimeError(f"Time Travel gauge/chart mismatch at frac={frac}: expected ring='{expected_ring}' with cursor, got {snap}")
 
@@ -497,8 +555,9 @@ def run_smoke_test():
                     ttActive: !!window.nfPanel.tt?.session?.active
                 };
             }""")
-            if live_after["hasTtCursor"] or live_after["ringText"] != f"{float(live_temp_before):.1f}°":
-                raise RuntimeError(f"Returning to Live did not restore live gauge/chart: before={live_temp_before}, after={live_after}")
+            expected_live_ring = page.evaluate("(v) => window.monitsApi.formatDbNumber(v) + '°'", live_temp_before)
+            if live_after["hasTtCursor"] or live_after["ringText"] != expected_live_ring:
+                raise RuntimeError(f"Returning to Live did not restore live gauge/chart: before={live_temp_before} ({expected_live_ring}), after={live_after}")
             print(f"  ✓ Time Travel 3-timestamp check PASSED (pill === gauge === chart cursor at 15%, 50%, 85% + Live restored): {[(s['pillState'], s['ringText'], s['ttBadge']) for s in tt_samples]}")
 
             # Verify Step 8: Unified Docked Wi-Fi Survey DataTable + 2-Tab Inspector (legacy #drawerWifiSurvey deleted!)
@@ -655,6 +714,99 @@ def run_smoke_test():
             if editor_extras_check["wifiPins"] < 1 or editor_extras_check["thermoBadges"] < 1 or editor_extras_check["cableRuns"] < 1:
                 raise RuntimeError(f"Expected 2D editor to render Wi-Fi points, Thermo-Hygro badges, and colored cable runs, got: {editor_extras_check}")
             print(f"  ✓ 2D Editor unified extras verified in {editor_extras_check['htmlTheme']} theme: {editor_extras_check}")
+
+            # Verify Furniture Library: ZERO 'More furniture / Pro features / Open extensions' teaser, AND all new Office/HVAC/Power/IT items present & placeable!
+            furn_check = page.evaluate("""() => {
+                const ed = document.querySelector('neonplan3d-panel')?.shadowRoot?.querySelector('fp3d-editor');
+                if (!ed) return { ok: false, reason: 'no editor' };
+                ed.setSideFolded?.(false);
+                ed._tool = 'furniture';
+                ed.requestUpdate?.();
+                return { ok: true };
+            }""")
+            page.wait_for_timeout(450)
+            furn_lib_check = page.evaluate("""() => {
+                const ed = document.querySelector('neonplan3d-panel')?.shadowRoot?.querySelector('fp3d-editor');
+                const root = ed?.shadowRoot;
+                const teaserCount = root ? root.querySelectorAll('.fp3d-ext-teaser').length : -1;
+                const sideText = root?.querySelector('.fp3d-side')?.innerText || '';
+                const hasProText = /more furniture and pro features|open extensions|pro add-ons/i.test(sideText);
+                const lib = root?.querySelector('fp3d-library');
+                const entries = Array.isArray(lib?.entries) ? lib.entries : [];
+                const types = new Set(entries.map(e => e.type));
+                const required = [
+                    'pack:office.hvac_power:ac_indoor_05pk',
+                    'pack:office.hvac_power:ac_indoor_1pk',
+                    'pack:office.hvac_power:ac_indoor_15pk',
+                    'pack:office.hvac_power:ac_indoor_2pk',
+                    'pack:office.hvac_power:ac_standing',
+                    'pack:office.hvac_power:ac_portable',
+                    'pack:office.hvac_power:ac_window',
+                    'pack:office.hvac_power:ac_central_ahu',
+                    'pack:office.hvac_power:ac_vrf_outdoor',
+                    'pack:office.hvac_power:inrow_cooler',
+                    'pack:office.hvac_power:stabilizer_avr',
+                    'pack:office.hvac_power:generator_set',
+                    'pack:office.hvac_power:genset_open_frame',
+                    'pack:office.hvac_power:genset_portable',
+                    'pack:office.hvac_power:genset_container_500kva',
+                    'pack:office.hvac_power:genset_ats_panel',
+                    'pack:office.networking:wifi_ap_ceiling_pro',
+                    'pack:office.networking:wifi_ap_wall_plate',
+                    'pack:office.networking:wifi_ap_desktop_ant',
+                    'pack:office.networking:wifi_ap_outdoor_sector',
+                    'pack:office.networking:wifi_ap_mesh_tower',
+                    'pack:office.networking:wall_mount_rack_9u',
+                    'pack:office.computers:pc_desktop_tower',
+                    'pack:office.computers:pc_dual_monitor',
+                    'pack:office.tables_chairs:office_desk_l',
+                    'pack:office.tables_chairs:cubicle_cluster_4',
+                    'pack:office.tables_chairs:meeting_pod_phone',
+                    'pack:office.tables_chairs:conference_table_8',
+                    'pack:office.tables_chairs:chair_ergonomic',
+                    'pack:office.storage_extras:filing_cabinet_4',
+                    'pack:office.storage_extras:safe_box_office',
+                    'pack:office.storage_extras:turnstile_gate',
+                    'pack:office.storage_extras:vending_machine',
+                    'pack:office.storage_extras:water_dispenser',
+                ];
+                const missing = required.filter(t => !types.has(t));
+                // Actually place AC 1 PK, Open-Frame Genset & Multi-Antenna Wi-Fi AP onto floor 0 to prove 3D mesh & save work cleanly!
+                const panel = document.querySelector('neonplan3d-panel');
+                const b = structuredClone(panel.data.building);
+                b.floors[0].furniture = b.floors[0].furniture || [];
+                if (!b.floors[0].furniture.some(f => f.id === 'f_test_ac1pk')) {
+                    b.floors[0].furniture.push({
+                        id: 'f_test_ac1pk',
+                        type: 'pack:office.hvac_power:ac_indoor_1pk',
+                        name: 'NOC Split AC 1 PK',
+                        x: 11.2, z: 0.3, w: 0.80, d: 0.22, h: 0.28, mount_y: 2.35, rotation: 0
+                    });
+                }
+                if (!b.floors[0].furniture.some(f => f.id === 'f_test_genset')) {
+                    b.floors[0].furniture.push({
+                        id: 'f_test_genset',
+                        type: 'pack:office.hvac_power:genset_open_frame',
+                        name: 'Open-Type Diesel Genset 100kVA',
+                        x: 14.0, z: 10.2, w: 2.10, d: 0.96, h: 1.42, rotation: 0
+                    });
+                }
+                if (!b.floors[0].furniture.some(f => f.id === 'f_test_wifi_ap')) {
+                    b.floors[0].furniture.push({
+                        id: 'f_test_wifi_ap',
+                        type: 'pack:office.networking:wifi_ap_ceiling_pro',
+                        name: 'Office Ceiling AP WiFi-6E',
+                        x: 12.5, z: 2.5, w: 0.24, d: 0.24, h: 0.05, mount_y: 3.4, rotation: 0
+                    });
+                }
+                panel.data.edit(b);
+                return { teaserCount, hasProText, hasLib: !!lib, totalEntries: entries.length, missing };
+            }""")
+            if not furn_lib_check.get("hasLib") or furn_lib_check["teaserCount"] != 0 or furn_lib_check["hasProText"]:
+                raise RuntimeError(f"Pro/Extensions teaser must be completely removed from Furniture panel: {furn_lib_check}")
+            if furn_lib_check["missing"]:
+                raise RuntimeError(f"Missing required Office/HVAC/Power furniture items: {furn_lib_check['missing']}")
+            print(f"  ✓ Furniture Library verified ({furn_lib_check['totalEntries']} total items, zero Pro/Extensions teaser, AC 1PK/2PK/Standing/Stabilizer/Genset/PCs/Chairs/Tables present & placed)!")
 
             # Modify building in Editor (add a custom room 'Custom AI Cluster Pod') and click #btnSavePlan
             page.evaluate("""() => {

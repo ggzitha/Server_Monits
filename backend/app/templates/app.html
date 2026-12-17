@@ -376,7 +376,7 @@
 <script src="/static/js/alerts_reports.js?v=20261217b"></script>
 <script src="/static/js/ui_kit.js?v=20261217a"></script>
 <script src="/static/js/admin_views.js?v=20261217a"></script>
-<script src="/static/js/sensors_lights_view.js?v=20261217a"></script>
+<script src="/static/js/sensors_lights_view.js?v=20261217b"></script>
 <script src="/static/js/cables_routing_view.js?v=20261217a"></script>
 <script src="/static/js/wifi_survey_view.js?v=20261217a"></script>
 <script src="/static/js/shell_router.js?v=20261217h"></script>
@@ -602,7 +602,7 @@
 </div>
 
 <script type="module">
-  import { createNextFloorHass } from "/static/js/nextfloor_adapter.js?v=20261217b";
+  import { createNextFloorHass } from "/static/js/nextfloor_adapter.js?v=20261217g";
 
   const currentLang = "{{ current_lang|default('en') }}";
   const isId = currentLang === "id";
@@ -758,16 +758,25 @@
     styleIntegratedPanel(true);
   });
 
-  window.saveCurrentBuildingNow = async function () {
+  window.saveCurrentBuildingNow = async function (silent = false) {
     if (!window.monitsApi) return false;
-    const btn = document.getElementById("monitPanel")?.shadowRoot?.getElementById("btnSavePlan");
-    if (btn) btn.textContent = isId ? "⏳ Menyimpan..." : "⏳ Saving...";
+    const btn = document.getElementById("btnSavePlan");
+    const labelSpan = btn?.querySelector("span:last-child");
+    if (labelSpan) labelSpan.textContent = isId ? "Menyimpan..." : "Saving...";
     const ok = await window.monitsApi.saveBuildingNow();
-    if (btn) {
-      btn.textContent = ok ? (isId ? "✓ Tersimpan" : "✓ Saved") : (isId ? "⚠ Gagal" : "⚠ Error");
+    if (labelSpan) {
+      labelSpan.textContent = ok ? (isId ? "Tersimpan" : "Saved") : (isId ? "Gagal" : "Error");
       setTimeout(() => {
-        if (btn) btn.textContent = isId ? "💾 Simpan" : "💾 Save";
+        if (labelSpan) labelSpan.textContent = isId ? "Simpan" : "Save";
       }, 1800);
+    }
+    if (!silent && window.MonitsUI?.toast) {
+      window.MonitsUI.toast(
+        ok
+          ? (isId ? "Denah 3D berhasil disimpan ke database." : "3D floor plan saved to database.")
+          : (isId ? "Gagal menyimpan denah 3D." : "Failed to save 3D floor plan."),
+        { type: ok ? "success" : "error", duration: 2400 }
+      );
     }
     return ok;
   };
@@ -1154,7 +1163,16 @@
       ? "Buat denah fasilitas 3D baru dari awal? Denah baru akan langsung disimpan ke database."
       : "Start a new 3D facility layout from scratch? The new layout will be saved to the database.";
 
-    if (confirm(msg)) {
+    const ok = window.MonitsUI?.confirm
+      ? await window.MonitsUI.confirm({
+          title: isId ? "Denah Baru" : "New Floor Plan",
+          message: msg,
+          confirmLabel: isId ? "Buat Baru" : "Create New",
+          cancelLabel: isId ? "Batal" : "Cancel",
+          danger: true,
+        })
+      : false;
+    if (ok) {
       const panel = document.getElementById("monitPanel");
       if (panel && panel.data) {
         const newFloorName = isId ? "Lantai Dasar" : "Ground Floor";
@@ -1227,7 +1245,7 @@
 
   async function init() {
     try {
-      await import("/static/neonplan3d/neonplan3d.js?v=20261217a");
+      await import("/static/neonplan3d/neonplan3d.js?v=20261217e");
 
       const panel = document.getElementById("monitPanel");
       if (panel) {

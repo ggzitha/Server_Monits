@@ -4697,12 +4697,7 @@ ${this.planLine?`plan: ${this.plan}
         @library-add=${n=>this.addFurniture(n.detail.type,!!n.detail.mirror)}
         @library-preview=${n=>{n.detail.type&&n.detail.element?this.showPreview(n.detail.type,n.detail.element):this._preview=null}}
       ></fp3d-library>
-    </section>
-    <div class="fp3d-ext-teaser">
-      <b>${this.t("ext_teaser_title")}</b>
-      <span class="fp3d-sub">${this.t("ext_teaser_text")}</span>
-      <button class="fp3d-btn fp3d-primary" @click=${()=>this.dispatchEvent(new CustomEvent("open-extensions",{bubbles:!0,composed:!0}))}>${this.t("ext_open")}</button>
-    </div>`}async showPreview(e,t){let n=t.getBoundingClientRect(),i={left:Math.max(8,n.left-196),top:Math.max(8,Math.min(window.innerHeight-200,n.top+n.height/2-95))};this._preview={type:e,url:null,...i};try{let s=await Pi(),[o,r,l]=Ce(e),h=s.furniturePreview({type:e,w:o,d:r,h:l,variant:null,lamp:qn[e]??null},180,this.packs??[]);this._preview?.type===e&&(this._preview={type:e,url:h,...i})}catch{this._preview=null}}renderPreview(){let e=this._preview;return e?f`<div class="fp3d-preview" style="left:${e.left}px;top:${e.top}px" aria-hidden="true">
+    </section>`}async showPreview(e,t){let n=t.getBoundingClientRect(),i={left:Math.max(8,n.left-196),top:Math.max(8,Math.min(window.innerHeight-200,n.top+n.height/2-95))};this._preview={type:e,url:null,...i};try{let s=await Pi(),[o,r,l]=Ce(e),h=s.furniturePreview({type:e,w:o,d:r,h:l,variant:null,lamp:qn[e]??null},180,this.packs??[]);this._preview?.type===e&&(this._preview={type:e,url:h,...i})}catch{this._preview=null}}renderPreview(){let e=this._preview;return e?f`<div class="fp3d-preview" style="left:${e.left}px;top:${e.top}px" aria-hidden="true">
       ${e.url?f`<img src=${e.url} alt="" />`:f`<span class="fp3d-preview-wait"></span>`}
       <b>${Ft(this.hass,e.type)}</b>
     </div>`:b}renderDeviceForm(e){let t=this.isAdmin,n=ie(e.entity_id),i=n==="light",s=e.mount??"ceiling",o=n?Zi(n,this.floor?.height??2.5,i?s:null):1;return f`<section>

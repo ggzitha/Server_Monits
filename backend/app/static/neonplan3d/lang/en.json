@@ -1475,7 +1475,7 @@
   "parking_entity": "Sensor \"car present\"",
   "parking_vehicle": "Vehicle",
   "parking_vehicle_none": "None",
-  "parking_no_pack": "No vehicle pack imported – vehicles come from the \"Vehicles\" pack (Extensions → Furniture packs).",
+  "parking_no_pack": "Add facility equipment and vehicles from the built-in Furniture Library.",
   "parking_scale": "Size (%)",
   "parking_type_entity": "Vehicle type sensor (optional)",
   "parking_types": "State → vehicle",
