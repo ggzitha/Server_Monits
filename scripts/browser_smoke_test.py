@@ -247,36 +247,66 @@ def run_smoke_test():
                 raise RuntimeError(f"Expected single-row topbar (<=56px), got {view_header_check['hdrHeight']}px")
             print(f"  ✓ 3D View topbar is single-row ({view_header_check['hdrHeight']}px) & contextual Save hidden.")
 
-            # 5. Test Placing New Temperature & Humidity Sensor via Unified Dock (#monitsDock, NOT floating overlay!)
-            print(">> [5/8] Testing Sensors & Lights in Unified Dock (#monitsDock) + Placing Sensor at (X=4.2m, Z=3.1m, Y=1.6m)...")
+            # 5. Step 3: Test Unified Docked Sensors & Lights Table + Tabbed Inspector (legacy #drawerDevices removed!)
+            print(">> [5/8] Testing Step 3 Sensors & Lights Docked Table + Tabbed Inspector (#monitsDock)...")
+            if page.locator("#drawerDevices").count() != 0:
+                raise RuntimeError("Legacy #drawerDevices must be deleted from DOM in Step 3!")
+
             page.locator("#btnEditMode").click()
             page.wait_for_timeout(400)
             page.locator("#btnModulesMenu").click()
             page.locator("#btnVirtualDb").click()
             page.wait_for_selector("#monitsDock.open", timeout=5000)
+            page.wait_for_selector("#msNewSensorBtn", timeout=5000)
             dock_check = page.evaluate("""() => {
                 const dock = document.getElementById('monitsDock');
                 const titleFont = getComputedStyle(dock).fontFamily || '';
                 const hasPin = !!dock.querySelector('#msDockPinBtn');
                 const hasCollapse = !!dock.querySelector('#msDockCollapseBtn');
-                return { open: dock.classList.contains('open'), hasPin, hasCollapse, titleFont };
+                const hasTable = !!dock.querySelector('table.ms-table');
+                const hasSyncSql = !!dock.querySelector('#btnSyncAllSql');
+                return { open: dock.classList.contains('open'), hasPin, hasCollapse, hasTable, hasSyncSql, titleFont };
             }""")
-            if not dock_check["open"] or not dock_check["hasPin"] or not dock_check["hasCollapse"]:
-                raise RuntimeError(f"Sensors module must open in unified #monitsDock with Pin & Collapse: {dock_check}")
+            if not dock_check["open"] or not dock_check["hasPin"] or not dock_check["hasCollapse"] or not dock_check["hasTable"] or not dock_check["hasSyncSql"]:
+                raise RuntimeError(f"Sensors module must open as docked DataTable in #monitsDock: {dock_check}")
 
-            page.fill("#newSensorName", "Cold Aisle Rack B09")
-            page.fill("#newSensorX", "4.2")
-            page.fill("#newSensorZ", "3.1")
-            page.fill("#newSensorY", "1.6")
-            page.fill("#newSensorTemp", "19.8")
-            page.fill("#newSensorHum", "42.5")
-            page.click("#btnPlaceSensorIn3D")
-            page.wait_for_function("() => (document.querySelector('#sensorPlaceStatusMsg')?.innerText || '').includes('Cold Aisle Rack B09')", timeout=8000)
+            # Open New Sensor Inspector -> fill General, verify Data Source & Thresholds tabs -> Create & Place
+            page.locator("#msNewSensorBtn").click()
+            page.wait_for_selector("#msSensorNameInput", timeout=5000)
+            page.fill("#msSensorNameInput", "Cold Aisle Rack B09")
+            page.fill("#msSensorXInput", "4.2")
+            page.fill("#msSensorZInput", "3.1")
+            page.fill("#msSensorYInput", "1.6")
+            page.fill("#msSensorTempInput", "19.8")
+            page.fill("#msSensorHumInput", "42.5")
 
-            place_msg = page.inner_text("#sensorPlaceStatusMsg")
-            if "Cold Aisle Rack B09" not in place_msg:
-                raise RuntimeError(f"Expected sensor placement confirmation, got '{place_msg}'")
-            print(f"  ✓ Sensor placed at specific coordinates & saved to DB: {place_msg}")
+            # Verify Data Source tab (SQL Query #1, #2, Test & Preview button, Linked URL)
+            page.locator('[data-sitab="datasource"]').click()
+            page.wait_for_selector("#msTestSql1Btn", timeout=3000)
+
+            # Verify Thresholds tab
+            page.locator('[data-sitab="thresholds"]').click()
+            page.wait_for_selector('[data-df="temp_max_warning"]', timeout=3000)
+            page.fill('[data-df="temp_max_warning"]', "26.5")
+
+            # Save & Place sensor
+            page.locator("#msSensorSaveBtn").click()
+            page.wait_for_selector("#msNewSensorBtn", timeout=8000)
+            page.wait_for_function("() => (document.querySelector('#monitsDock')?.innerText || '').includes('Cold Aisle Rack B09')", timeout=8000)
+
+            # Open inspector on newly created sensor -> verify History & Activity tabs exist for existing sensor
+            page.locator('#monitsDock tr:has-text("Cold Aisle Rack B09") button[data-edit-sensor]').click()
+            page.wait_for_selector('[data-sitab="history"]', timeout=5000)
+            page.wait_for_selector('[data-sitab="activity"]', timeout=5000)
+            page.locator('[data-sitab="activity"]').click()
+            page.wait_for_timeout(300)
+            page.locator("#msBackToSensorsBtn").click()
+            page.wait_for_selector("#msNewSensorBtn", timeout=5000)
+
+            # Verify Virtual Lights sub-tab works inside the same docked table
+            page.locator('[data-sltab="lights"]').click()
+            page.wait_for_selector("#msNewLightBtn", timeout=5000)
+            print("  ✓ Step 3 Sensors & Lights Docked Table, 5-tab Inspector (General/Data Source/Thresholds/History/Activity) & Virtual Lights verified.")
             page.evaluate("() => window.toggleMonitsDrawer(null)")
             page.locator("#btnViewMode").click()
             page.wait_for_timeout(500)

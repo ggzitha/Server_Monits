@@ -1977,7 +1977,8 @@ export async function createNextFloorHass(options = {}) {
       } catch (e) {}
       return null;
     },
-    async pushDbSensorReading({ identifier, name, sensor_type, area_id, floor_id, placement_x, placement_z, placement_y, temperature, humidity, power_kw, amperes, volts, data_source_id, sql_query, sql_query_humidity, grafana_link_enabled, grafana_new_tab, grafana_url }) {
+    async pushDbSensorReading({ identifier, name, sensor_type, area_id, floor_id, placement_x, placement_z, placement_y, temperature, humidity, power_kw, amperes, volts, data_source_id, sql_query, sql_query_humidity, grafana_link_enabled, grafana_new_tab, grafana_url, temp_min_warning, temp_max_warning, temp_min_critical, temp_max_critical, humidity_min_warning, humidity_max_warning, humidity_min_critical, humidity_max_critical }) {
+      const numOrUndef = (v) => (v !== "" && v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : undefined);
       const res = await fetch("/api/v1/sensors/readings", {
         method: "POST",
         headers: {
@@ -1999,6 +2000,14 @@ export async function createNextFloorHass(options = {}) {
           ...(grafana_link_enabled !== undefined ? { grafana_link_enabled: Boolean(grafana_link_enabled) } : {}),
           ...(grafana_new_tab !== undefined ? { grafana_new_tab: Boolean(grafana_new_tab) } : {}),
           ...(grafana_url !== undefined && grafana_url !== null ? { grafana_url: String(grafana_url) } : {}),
+          ...(numOrUndef(temp_min_warning) !== undefined ? { temp_min_warning: numOrUndef(temp_min_warning) } : {}),
+          ...(numOrUndef(temp_max_warning) !== undefined ? { temp_max_warning: numOrUndef(temp_max_warning) } : {}),
+          ...(numOrUndef(temp_min_critical) !== undefined ? { temp_min_critical: numOrUndef(temp_min_critical) } : {}),
+          ...(numOrUndef(temp_max_critical) !== undefined ? { temp_max_critical: numOrUndef(temp_max_critical) } : {}),
+          ...(numOrUndef(humidity_min_warning) !== undefined ? { humidity_min_warning: numOrUndef(humidity_min_warning) } : {}),
+          ...(numOrUndef(humidity_max_warning) !== undefined ? { humidity_max_warning: numOrUndef(humidity_max_warning) } : {}),
+          ...(numOrUndef(humidity_min_critical) !== undefined ? { humidity_min_critical: numOrUndef(humidity_min_critical) } : {}),
+          ...(numOrUndef(humidity_max_critical) !== undefined ? { humidity_max_critical: numOrUndef(humidity_max_critical) } : {}),
           temperature: temperature !== "" && temperature !== null && temperature !== undefined ? Number(temperature) : null,
           humidity: humidity !== "" && humidity !== null && humidity !== undefined ? Number(humidity) : null,
           power_kw: power_kw !== "" && power_kw !== null && power_kw !== undefined ? Number(power_kw) : null,
@@ -2010,7 +2019,7 @@ export async function createNextFloorHass(options = {}) {
         const json = await res.json().catch(() => null);
         this._lastSqlSync = json?.sql_sync || null;
         activeSensorIdentifier = identifier;
-        if (name) {
+        if (name || placement_x !== undefined || placement_z !== undefined || placement_y !== undefined) {
           const prevSensor = dbSensorsCache.find(s => s.identifier === identifier);
           const prevName = prevSensor?.name;
           const panel = window.nfPanel;
@@ -2029,15 +2038,23 @@ export async function createNextFloorHass(options = {}) {
             [`sensor.${identifier}_ampere`]: "Current",
             [`sensor.${identifier}_volt`]: "Voltage"
           };
-          let renamed3d = false;
+          const hasCoord = placement_x !== undefined && placement_x !== null && placement_x !== "";
+          const hasZ = placement_z !== undefined && placement_z !== null && placement_z !== "";
+          const hasY = placement_y !== undefined && placement_y !== null && placement_y !== "";
+          let updated3d = false;
           for (const fl of curB.floors || []) {
             for (const p of fl.placements || []) {
               if (p.entity_id && linkedSuffixes[p.entity_id]) {
-                const nextLabel = `${name} ${linkedSuffixes[p.entity_id]}`;
-                if (p.name !== nextLabel) {
-                  p.name = nextLabel;
-                  renamed3d = true;
+                if (name) {
+                  const nextLabel = `${name} ${linkedSuffixes[p.entity_id]}`;
+                  if (p.name !== nextLabel) {
+                    p.name = nextLabel;
+                    updated3d = true;
+                  }
                 }
+                if (hasCoord && Number.isFinite(Number(placement_x))) { p.x = Number(placement_x); updated3d = true; }
+                if (hasZ && Number.isFinite(Number(placement_z))) { p.z = Number(placement_z); updated3d = true; }
+                if (hasY && Number.isFinite(Number(placement_y))) { p.mount_y = Number(placement_y); updated3d = true; }
               }
             }
             for (const f of fl.furniture || []) {
@@ -2046,13 +2063,15 @@ export async function createNextFloorHass(options = {}) {
                 f.id === identifier ||
                 (f.entity && linkedEids.has(f.entity)) ||
                 (prevName && f.name === prevName && String(f.type || "").includes("thermohygro"));
-              if (isMatch && f.name !== name) {
-                f.name = name;
-                renamed3d = true;
+              if (isMatch) {
+                if (name && f.name !== name) { f.name = name; updated3d = true; }
+                if (hasCoord && Number.isFinite(Number(placement_x))) { f.x = Number(placement_x); updated3d = true; }
+                if (hasZ && Number.isFinite(Number(placement_z))) { f.z = Number(placement_z); updated3d = true; }
+                if (hasY && Number.isFinite(Number(placement_y))) { f.mount_y = Number(placement_y); updated3d = true; }
               }
             }
           }
-          if (renamed3d) {
+          if (updated3d) {
             building = curB;
             if (panel && panel.data) panel.data.edit(curB);
             await this.saveBuildingNow(curB);
@@ -2067,7 +2086,7 @@ export async function createNextFloorHass(options = {}) {
       }
       return res.ok;
     },
-    async addAndPlaceSensorIn3D({ name, identifier, sensorType, floorId, areaId, x, z, mountY, temperature, humidity, powerKw, amperes, volts, dataSourceId, sqlQuery, sqlQueryHumidity, grafanaLinkEnabled, grafanaNewTab, grafanaUrl }) {
+    async addAndPlaceSensorIn3D({ name, identifier, sensorType, floorId, areaId, x, z, mountY, temperature, humidity, powerKw, amperes, volts, dataSourceId, sqlQuery, sqlQueryHumidity, grafanaLinkEnabled, grafanaNewTab, grafanaUrl, temp_min_warning, temp_max_warning, temp_min_critical, temp_max_critical, humidity_min_warning, humidity_max_warning, humidity_min_critical, humidity_max_critical }) {
       const cleanName = (name || "Rack Env Sensor").trim();
       const sType = (sensorType || "thermohygrometer").trim().toLowerCase();
       const cleanIdent = (identifier || cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || `sensor_${Date.now().toString(36)}`).slice(0, 60);
@@ -2093,6 +2112,14 @@ export async function createNextFloorHass(options = {}) {
         grafana_link_enabled: Boolean(grafanaLinkEnabled),
         grafana_new_tab: grafanaNewTab !== false,
         grafana_url: grafanaUrl || "",
+        temp_min_warning,
+        temp_max_warning,
+        temp_min_critical,
+        temp_max_critical,
+        humidity_min_warning,
+        humidity_max_warning,
+        humidity_min_critical,
+        humidity_max_critical,
         temperature: (sType === "thermohygrometer" || sType === "thermometer") ? (temperature ?? 21.5) : null,
         humidity: (sType === "thermohygrometer" || sType === "hygrometer") ? (humidity ?? 45.0) : null,
         power_kw: sType === "power_meter" ? (powerKw !== "" && powerKw !== undefined ? powerKw : 1.5) : null,
@@ -2172,7 +2199,7 @@ export async function createNextFloorHass(options = {}) {
         method: "DELETE",
         headers: { "X-CSRF-Token": getCsrfToken() }
       });
-      if (res.ok) {
+      if (res.ok || res.status === 404) {
         const idsToRemove = [
           `sensor.${identifier}_temp`,
           `sensor.${identifier}_humidity`,
@@ -2823,8 +2850,8 @@ export async function createNextFloorHass(options = {}) {
             placement_x: data.placement_x ?? (idx >= 0 ? dbSensorsCache[idx].placement_x : null),
             placement_z: data.placement_z ?? (idx >= 0 ? dbSensorsCache[idx].placement_z : null),
             placement_y: data.placement_y ?? (idx >= 0 ? dbSensorsCache[idx].placement_y : null),
-            current_temperature: data.temperature,
-            current_humidity: data.humidity,
+            current_temperature: data.temperature ?? (idx >= 0 ? dbSensorsCache[idx].current_temperature : null),
+            current_humidity: data.humidity ?? (idx >= 0 ? dbSensorsCache[idx].current_humidity : null),
             power_kw: data.power_kw ?? (idx >= 0 ? dbSensorsCache[idx].power_kw : null),
             status: data.status || "online"
           };
@@ -2834,6 +2861,7 @@ export async function createNextFloorHass(options = {}) {
           applyDbSensorToState(updatedSensor);
           void fetchSensorHistory(ident).then(() => pushHassToPanel());
           pushHassToPanel();
+          window.dispatchEvent(new CustomEvent("monits-sensors-changed", { detail: { identifier: ident } }));
         } else if (data.type === "virtual_state" && data.entity_id) {
           const prev = statesMap[data.entity_id] || { entity_id: data.entity_id, state: "off", attributes: {} };
           statesMap[data.entity_id] = {
@@ -2842,6 +2870,7 @@ export async function createNextFloorHass(options = {}) {
             attributes: { ...prev.attributes, ...(data.attributes || {}) }
           };
           pushHassToPanel();
+          window.dispatchEvent(new CustomEvent("monits-sensors-changed", { detail: { entity_id: data.entity_id } }));
         } else if (data.type === "wifi_survey_updated") {
           void window.monitsApi?.refreshWifiSurveyFromDb?.();
         } else if (data.type === "rack_updated") {

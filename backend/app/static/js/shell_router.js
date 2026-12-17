@@ -57,6 +57,14 @@
     let parkedDrawerInfo = null;
     let mountedWorkspaceKey = null;
     let activeWorkspaceHandle = null;
+    let activeDockHandle = null;
+
+    function destroyActiveDock() {
+      if (activeDockHandle && typeof activeDockHandle.destroy === "function") {
+        try { activeDockHandle.destroy(); } catch (_) {}
+      }
+      activeDockHandle = null;
+    }
 
     function routeTitle(meta) {
       return lang === "id" ? meta.titleId : meta.titleEn;
@@ -197,6 +205,7 @@
 
       if (meta.kind === "scene") {
         destroyActiveWorkspace();
+        destroyActiveDock();
         workspaceEl.classList.remove("open");
         mountedWorkspaceKey = null;
         returnParkedDrawer();
@@ -211,10 +220,22 @@
 
       if (meta.kind === "dock") {
         destroyActiveWorkspace();
+        destroyActiveDock();
         workspaceEl.classList.remove("open");
         mountedWorkspaceKey = null;
         returnParkedDrawer();
-        const drawerMap = { devices: "drawerDevices", cables: "drawerCables", wifi: "drawerWifiSurvey" };
+
+        if (meta.key === "sensors" && typeof window.SensorsLightsUI?.mount === "function") {
+          activeDockHandle = window.SensorsLightsUI.mount(dock, {
+            lang,
+            canWrite: canWriteAlerts,
+          });
+          window._sensorsLightsCtrl = activeDockHandle;
+          syncTopbarFromPanel();
+          return;
+        }
+
+        const drawerMap = { cables: "drawerCables", wifi: "drawerWifiSurvey" };
         const drawerEl = document.getElementById(drawerMap[meta.drawer]);
         const bodyEl = drawerEl?.querySelector(".monits-drawer-body");
         if (drawerEl && bodyEl) {
@@ -229,10 +250,7 @@
               returnParkedDrawer();
             },
           });
-          if (meta.drawer === "devices") {
-            window.refreshDbSensorsPanel?.();
-            window.refreshVirtualLightsPanel?.();
-          } else if (meta.drawer === "cables") {
+          if (meta.drawer === "cables") {
             window.refreshCableLayersPanel?.();
             window.refreshExistingCablesList?.();
             window.populateCableRackEndpoints?.();
@@ -245,6 +263,7 @@
       }
 
       // Full-width Workspace view inside the SAME shell
+      destroyActiveDock();
       returnParkedDrawer();
       dock.close();
       workspaceEl.classList.add("open");
@@ -425,8 +444,10 @@
         }
       }
       if (e.key === "/" && !e.target.closest("input, textarea, select")) {
-        const s = workspaceEl.querySelector("[data-ms-table-search], #msAuditSearch");
-        if (s && workspaceEl.classList.contains("open")) {
+        const s =
+          (workspaceEl.classList.contains("open") && workspaceEl.querySelector("[data-ms-table-search], #msAuditSearch")) ||
+          (dock.isOpen() && dockEl.querySelector("[data-ms-table-search]"));
+        if (s) {
           e.preventDefault();
           s.focus();
         }

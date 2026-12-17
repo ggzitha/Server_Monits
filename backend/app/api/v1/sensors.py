@@ -8,14 +8,17 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.api.deps import get_current_user, get_db
+from backend.app.api.deps import get_current_user, get_db, require_permission
 from backend.app.api.v1.data_sources import SENSITIVE_KEYS, _execute_sql_query
+from backend.app.core.audit import record_audit_log
 from backend.app.core.security import decrypt_secret
+from backend.app.db.models.alert import Alert
+from backend.app.db.models.audit import AuditLog
 from backend.app.db.models.data_source import DataSource
 from backend.app.db.models.floor_plan import FloorPlan
 from backend.app.db.models.sensor import Sensor
@@ -179,6 +182,18 @@ class DirectReadingInput(BaseModel):
     grafana_link_enabled: Optional[bool] = None
     grafana_new_tab: Optional[bool] = None
     grafana_url: Optional[str] = None
+    temp_min_warning: Optional[float] = None
+    temp_max_warning: Optional[float] = None
+    temp_min_critical: Optional[float] = None
+    temp_max_critical: Optional[float] = None
+    humidity_min_warning: Optional[float] = None
+    humidity_max_warning: Optional[float] = None
+    humidity_min_critical: Optional[float] = None
+    humidity_max_critical: Optional[float] = None
+
+
+class BulkSensorDeleteRequest(BaseModel):
+    identifiers: List[str] = Field(..., min_length=1, max_length=100)
 
 
 class VirtualStateUpdate(BaseModel):
@@ -231,9 +246,13 @@ async def list_sensors(
                 "grafana_url": meta.get("grafana_url", ""),
                 "battery_level": s.battery_level,
                 "status": s.status,
+                "temp_min_warning": s.temp_min_warning,
                 "temp_max_warning": s.temp_max_warning,
+                "temp_min_critical": s.temp_min_critical,
                 "temp_max_critical": s.temp_max_critical,
+                "humidity_min_warning": s.humidity_min_warning,
                 "humidity_max_warning": s.humidity_max_warning,
+                "humidity_min_critical": s.humidity_min_critical,
                 "humidity_max_critical": s.humidity_max_critical,
                 "last_seen_at": s.last_seen_at.isoformat() if s.last_seen_at else None,
             }
@@ -383,15 +402,19 @@ async def _sync_sensor_from_datasource(db: AsyncSession, sensor: Sensor) -> Dict
 @router.post("/readings", status_code=status.HTTP_200_OK)
 async def push_sensor_reading(
     data: DirectReadingInput,
+    request: Request,
     db: AsyncSession = Depends(get_db),
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_permission("sensors:write")),
 ):
     """Directly update/record a sensor reading; skip local TelemetryReading storage when bound to external SQL."""
     is_external_sql = bool(data.data_source_id) and bool((data.sql_query or "").strip() or (data.sql_query_humidity or "").strip())
     stmt = select(Sensor).where(Sensor.identifier == data.identifier)
     sensor = (await db.execute(stmt)).scalar_one_or_none()
 
-    if is_external_sql:
+    has_telemetry_values = any(
+        v is not None for v in (data.temperature, data.humidity, data.battery_level, data.power_kw, data.wifi_dbm)
+    )
+    if is_external_sql or (sensor is not None and not has_telemetry_values):
         if not sensor:
             sensor = Sensor(
                 identifier=data.identifier,
@@ -405,7 +428,7 @@ async def push_sensor_reading(
             )
             db.add(sensor)
             await db.flush()
-        result: Dict[str, Any] = {"status": "ok", "identifier": data.identifier}
+        result: Dict[str, Any] = {"status": sensor.status or "online", "identifier": data.identifier}
     else:
         payload: Dict[str, Any] = {
             "identifier": data.identifier,
@@ -466,8 +489,24 @@ async def push_sensor_reading(
             meta["grafana_new_tab"] = bool(data.grafana_new_tab)
         if data.grafana_url is not None:
             meta["grafana_url"] = data.grafana_url.strip()
+        for th_field in (
+            "temp_min_warning", "temp_max_warning", "temp_min_critical", "temp_max_critical",
+            "humidity_min_warning", "humidity_max_warning", "humidity_min_critical", "humidity_max_critical",
+        ):
+            th_val = getattr(data, th_field, None)
+            if th_val is not None:
+                setattr(sensor, th_field, float(th_val))
         sensor.metadata_json = meta
         await db.commit()
+        await record_audit_log(
+            db,
+            "SENSOR_UPSERT",
+            user_id=getattr(current_user, "id", None),
+            resource_type="sensor",
+            resource_id=sensor.identifier,
+            details={"name": sensor.name, "sensor_type": sensor.sensor_type, "area_id": meta.get("area_id")},
+            request=request,
+        )
 
         sql_sync = None
         if meta.get("data_source_id") and (meta.get("sql_query") or meta.get("sql_query_humidity")):
@@ -519,8 +558,9 @@ async def push_sensor_reading(
 
 @router.post("/sync-sql")
 async def sync_all_sql_sensors(
+    request: Request,
     db: AsyncSession = Depends(get_db),
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_permission("sensors:write")),
 ):
     """Execute SQL queries for all sensors bound to an external Data Source."""
     sensors = (await db.execute(select(Sensor))).scalars().all()
@@ -529,23 +569,119 @@ async def sync_all_sql_sensors(
         meta = s.metadata_json or {}
         if meta.get("data_source_id") and (meta.get("sql_query") or meta.get("sql_query_humidity")):
             results[s.identifier] = await _sync_sensor_from_datasource(db, s)
+    await record_audit_log(
+        db,
+        "SENSOR_SYNC_SQL",
+        user_id=getattr(current_user, "id", None),
+        resource_type="sensor",
+        details={"synced": len(results)},
+        request=request,
+    )
     return {"synced": len(results), "results": results}
+
+
+@router.post("/bulk-delete")
+async def bulk_delete_sensors(
+    body: BulkSensorDeleteRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(require_permission("sensors:write")),
+):
+    """Bulk delete sensors by identifier or ID."""
+    ids = list(dict.fromkeys(body.identifiers))
+    rows = (
+        await db.execute(select(Sensor).where((Sensor.identifier.in_(ids)) | (Sensor.id.in_(ids))))
+    ).scalars().all()
+    deleted_idents = []
+    for s in rows:
+        deleted_idents.append(s.identifier)
+        await db.delete(s)
+    await db.commit()
+    await record_audit_log(
+        db,
+        "SENSOR_BULK_DELETE",
+        user_id=getattr(current_user, "id", None),
+        resource_type="sensor",
+        details={"count": len(deleted_idents), "identifiers": deleted_idents},
+        request=request,
+    )
+    return {"deleted": len(deleted_idents), "identifiers": deleted_idents}
+
+
+@router.get("/{identifier}/activity")
+async def get_sensor_activity(
+    identifier: str,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(require_permission("sensors:read")),
+):
+    """Return recent alerts and audit log entries for a specific sensor."""
+    sensor = (
+        await db.execute(select(Sensor).where((Sensor.identifier == identifier) | (Sensor.id == identifier)))
+    ).scalar_one_or_none()
+    if not sensor:
+        raise HTTPException(status_code=404, detail="Sensor not found")
+
+    alerts = (
+        await db.execute(
+            select(Alert).where(Alert.sensor_id == sensor.id).order_by(Alert.created_at.desc()).limit(20)
+        )
+    ).scalars().all()
+    audits = (
+        await db.execute(
+            select(AuditLog)
+            .where(AuditLog.resource_type == "sensor", AuditLog.resource_id.in_([sensor.identifier, sensor.id]))
+            .order_by(AuditLog.created_at.desc())
+            .limit(20)
+        )
+    ).scalars().all()
+
+    events = []
+    for a in alerts:
+        events.append({
+            "kind": "alert",
+            "timestamp": a.created_at.isoformat() if a.created_at else None,
+            "severity": a.severity,
+            "status": a.status,
+            "summary": a.message,
+        })
+    for l in audits:
+        events.append({
+            "kind": "audit",
+            "timestamp": l.created_at.isoformat() if l.created_at else None,
+            "severity": "info",
+            "status": l.action,
+            "summary": f"{l.action} ({l.ip_address or 'local'})",
+        })
+    events.sort(key=lambda x: x.get("timestamp") or "", reverse=True)
+    return {"identifier": sensor.identifier, "events": events[:30]}
 
 
 @router.delete("/{identifier}")
 async def delete_sensor_by_identifier(
     identifier: str,
+    request: Request,
     db: AsyncSession = Depends(get_db),
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_permission("sensors:write")),
 ):
     """Remove a custom sensor by identifier from the database."""
     stmt = select(Sensor).where((Sensor.identifier == identifier) | (Sensor.id == identifier))
     sensor = (await db.execute(stmt)).scalar_one_or_none()
     if not sensor:
         raise HTTPException(status_code=404, detail="Sensor not found")
+    name = sensor.name
+    ident = sensor.identifier
     await db.delete(sensor)
     await db.commit()
-    return {"status": "deleted", "identifier": identifier}
+    await record_audit_log(
+        db,
+        "SENSOR_DELETE",
+        user_id=getattr(current_user, "id", None),
+        resource_type="sensor",
+        resource_id=ident,
+        details={"name": name, "identifier": ident},
+        request=request,
+    )
+    return {"status": "deleted", "identifier": ident}
 
 
 @router.get("/building")
