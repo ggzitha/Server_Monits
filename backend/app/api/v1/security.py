@@ -170,6 +170,10 @@ class SecurityActionPayload(BaseModel):
     message: Optional[str] = Field(default=None, max_length=255)
 
 
+class BulkSecurityDeleteRequest(BaseModel):
+    device_ids: List[str] = Field(..., min_length=1)
+
+
 def _slugify(val: str) -> str:
     s = re.sub(r"[^a-z0-9]+", "_", (val or "").strip().lower()).strip("_")
     return s or uuid.uuid4().hex[:8]
@@ -445,6 +449,90 @@ async def create_security_device(
     await db.commit()
     await notifier.broadcast_json({"type": "security_updated", "action": "create", "device_id": dev.id})
     return _serialize_device(dev)
+
+
+@router.post("/devices/bulk-delete")
+async def bulk_delete_security_devices(
+    body: BulkSecurityDeleteRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("security:write")),
+):
+    """Bulk delete security devices, sync 3D floor plan, and write AuditLog."""
+    ids = list(dict.fromkeys(body.device_ids))
+    rows = (await db.execute(select(SecurityDevice).where(SecurityDevice.id.in_(ids)))).scalars().all()
+    deleted_ids = []
+    deleted_names = []
+    for dev in rows:
+        deleted_ids.append(dev.id)
+        deleted_names.append(dev.name)
+        await _upsert_security_device_in_building(db, dev, remove=True)
+        await db.delete(dev)
+    if deleted_ids:
+        await _write_audit(
+            db,
+            current_user,
+            request,
+            "security.device.bulk_delete",
+            ",".join(deleted_ids[:5]),
+            {"count": len(deleted_ids), "ids": deleted_ids, "names": deleted_names},
+        )
+        await db.commit()
+        await notifier.broadcast_json({"type": "security_updated", "action": "bulk_delete", "device_ids": deleted_ids})
+    return {"deleted": len(deleted_ids), "ids": deleted_ids}
+
+
+@router.get("/devices/{device_id}/activity")
+async def get_security_device_activity(
+    device_id: str,
+    limit: int = Query(default=40, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("security:read")),
+):
+    """Return merged SecurityEvent + AuditLog timeline for a security device."""
+    dev = (await db.execute(select(SecurityDevice).where(SecurityDevice.id == device_id))).scalar_one_or_none()
+    if not dev:
+        raise HTTPException(status_code=404, detail="Security device not found")
+
+    ev_rows = (
+        await db.execute(
+            select(SecurityEvent)
+            .where(SecurityEvent.device_id == dev.id)
+            .order_by(SecurityEvent.created_at.desc())
+            .limit(limit)
+        )
+    ).scalars().all()
+    aud_rows = (
+        await db.execute(
+            select(AuditLog, User.username)
+            .outerjoin(User, AuditLog.user_id == User.id)
+            .where(AuditLog.resource_id == dev.id)
+            .order_by(AuditLog.created_at.desc())
+            .limit(limit)
+        )
+    ).all()
+
+    timeline: List[Dict[str, Any]] = []
+    for ev in ev_rows:
+        timeline.append({
+            "kind": "event",
+            "severity": ev.severity,
+            "status": ev.event_type,
+            "actor": ev.actor,
+            "summary": ev.message,
+            "timestamp": ev.created_at.isoformat() if ev.created_at else None,
+        })
+    for log, uname in aud_rows:
+        timeline.append({
+            "kind": "audit",
+            "severity": "info",
+            "status": log.action,
+            "actor": uname or "system",
+            "summary": (log.details or {}).get("name") or log.action,
+            "timestamp": log.created_at.isoformat() if log.created_at else None,
+        })
+    timeline.sort(key=lambda x: x["timestamp"] or "", reverse=True)
+    return {"device_id": dev.id, "events": timeline[:limit]}
 
 
 @router.patch("/devices/{device_id}")

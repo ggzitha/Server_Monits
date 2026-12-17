@@ -295,19 +295,15 @@
         window._racksCtrl = ctrl;
         activeWorkspaceHandle = ctrl;
       } else if (meta.key === "security") {
-        workspaceInner.innerHTML = `
-          <div class="ms-page-head">
-            <div>
-              <h2 class="ms-page-title">🛡️ ${routeTitle(meta)}</h2>
-              <p class="ms-page-sub">${lang === "id" ? "Dinding Kamera CCTV, Akses Pintu Biometrik, Sensor Gerak & Kontak, dan Peringatan." : "CCTV Camera Wall, Biometric Door Access, Motion & Contact Sensors, and Alerts."}</p>
-            </div>
-          </div>
-          <div id="securityAppRoot"></div>
-        `;
-        window._secCtrl = window.SecurityConsoleUI?.mount(document.getElementById("securityAppRoot"), {
+        workspaceInner.innerHTML = `<div id="securityAppRoot"></div>`;
+        const ctrl = window.SecurityConsoleUI?.mount(document.getElementById("securityAppRoot"), {
           lang,
           canWrite: canWriteSecurity,
+          dock,
+          router: api,
         });
+        window._secCtrl = ctrl;
+        activeWorkspaceHandle = ctrl;
       } else if (meta.key === "alerts") {
         workspaceInner.innerHTML = `
           <div class="ms-page-head">

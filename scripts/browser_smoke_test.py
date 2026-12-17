@@ -716,7 +716,7 @@ def run_smoke_test():
                 raise RuntimeError("Browser Back/Forward caused a full page reload!")
             print("  ✓ Step 2 Users & Roles CRUD, Tabbed Settings + Data Sources, Audit Filters/Export & Back/Forward verified (zero reload)!")
 
-            # Verify Phase 6 Security Console (/security) inside the SAME shell
+            # Verify Step 6 Unified Security Console (/security) inside the SAME shell
             page.locator("#btnModulesMenu").click()
             page.locator("#btnSecurityMgr").click()
             page.wait_for_url(f"{BASE_URL}/security", timeout=8000)
@@ -735,14 +735,23 @@ def run_smoke_test():
             page.wait_for_timeout(350)
             if page.locator("#secActiveAlertBanner").count() != 0:
                 raise RuntimeError("Acknowledging security alert must clear #secActiveAlertBanner!")
-            # Verify full CRUD Edit on a placed camera (rename & update FOV)
+            # Verify Step 6 Docked 3-Tab Security Inspector (General, Live & 3D Cone, Activity) + rename & FOV update
             page.locator("[data-edit-dev]").first.click()
-            page.wait_for_selector("#secEditDevicePanel", timeout=5000)
-            page.fill("#secEdName", "CCTV Main Lobby Frigate")
-            page.fill("#secEdFov", "95")
-            page.click("#secSubmitEdit")
+            page.wait_for_selector("#monitsDock.open #secEdName", timeout=5000)
+            page.fill("#monitsDock #secEdName", "CCTV Main Lobby Frigate")
+            page.click("#monitsDock [data-sectab='stream']")
+            page.wait_for_selector("#monitsDock #secEdFov", timeout=5000)
+            page.fill("#monitsDock #secEdFov", "95")
+            page.click("#monitsDock [data-sectab='activity']")
+            page.wait_for_timeout(250)
+            page.click("#monitsDock #secSubmitEdit")
             page.wait_for_function("() => (document.querySelector('#securityAppRoot')?.innerText || '').includes('CCTV Main Lobby Frigate')", timeout=6000)
-            print("  ✓ Phase 6 Security Console (/security) verified inside ONE unified shell (zero reload)!")
+            # Verify All Devices Table & Events Table tabs render unified DataTable
+            page.click("[data-sec-tab='table']")
+            page.wait_for_selector("#secTableHost table.ms-table", timeout=5000)
+            page.click("[data-sec-tab='events']")
+            page.wait_for_selector("#secEventsHost table.ms-table", timeout=5000)
+            print("  ✓ Step 6 Unified Security Console (/security: Camera Wall, Devices Table, Events Table & 3-tab Docked Inspector) verified!")
 
             page.locator("#btnModulesMenu").click()
             page.locator("#btnRacksMgr").click()
