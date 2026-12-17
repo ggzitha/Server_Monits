@@ -23,21 +23,25 @@
     style.textContent = `
       .ct-overlay {
         position: fixed;
-        inset: 48px 16px 16px 16px;
+        inset: 58px 16px 16px 16px;
         z-index: 3500;
         display: flex;
         flex-direction: column;
         gap: 10px;
         padding: 14px 18px;
-        border-radius: 16px;
+        border-radius: var(--radius-lg, 14px);
         background: var(--bg-drawer);
         backdrop-filter: blur(18px);
         -webkit-backdrop-filter: blur(18px);
         border: 1px solid var(--border-color);
         box-shadow: var(--card-shadow);
         color: var(--text-main);
+        font-family: var(--font-sans);
         overflow: hidden;
-        animation: ctFadeIn 0.14s ease-out;
+        animation: ctFadeIn var(--motion-fast, 140ms) var(--ease-out, ease-out);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .ct-overlay { animation: none !important; }
       }
       @keyframes ctFadeIn {
         from { opacity: 0; transform: scale(0.985); }
@@ -428,6 +432,8 @@
 
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && document.getElementById("monitsCableTraceOverlay")) {
+      ev.stopPropagation();
+      ev.preventDefault();
       close();
     }
   });

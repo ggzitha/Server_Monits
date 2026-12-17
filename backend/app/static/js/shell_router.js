@@ -278,21 +278,16 @@
 
       if (meta.key === "racks") {
         const rackId = new URLSearchParams(window.location.search).get("rack") || null;
-        workspaceInner.innerHTML = `
-          <div class="ms-page-head">
-            <div>
-              <h2 class="ms-page-title">🗄️ ${routeTitle(meta)}</h2>
-              <p class="ms-page-sub">${lang === "id" ? "Kelola rak 4U–70U, elevasi depan/belakang, perangkat, daya, dan jejak kabel." : "Manage 4U–70U racks, front/rear elevation, hardware, power, and cable traces."}</p>
-            </div>
-          </div>
-          <div id="racksAppRoot"></div>
-        `;
-        window._racksCtrl = window.RackElevationUI?.mount(document.getElementById("racksAppRoot"), {
+        workspaceInner.innerHTML = `<div id="racksAppRoot"></div>`;
+        const ctrl = window.RackElevationUI?.mount(document.getElementById("racksAppRoot"), {
           lang,
           rackId,
           canWrite: canWriteRacks,
-          compact: false,
+          dock,
+          router: api,
         });
+        window._racksCtrl = ctrl;
+        activeWorkspaceHandle = ctrl;
       } else if (meta.key === "security") {
         workspaceInner.innerHTML = `
           <div class="ms-page-head">
@@ -429,6 +424,10 @@
 
     window.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
+        // Respect top-most modals/overlays before closing the dock
+        if (document.querySelector("#monitsCableTraceOverlay, #monitsRackWallPopup, .ms-modal-backdrop")) {
+          return;
+        }
         const openMenu = topbar.querySelector(".ms-dropdown.open");
         if (openMenu) {
           closeAllDropdowns();

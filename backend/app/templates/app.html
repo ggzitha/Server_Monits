@@ -468,14 +468,14 @@
 <script src="/static/neonplan3d/basic-types.js"></script>
 <script src="/static/neonplan3d/pack-ids.js"></script>
 <script src="/static/neonplan3d/pack-names.js"></script>
-<script src="/static/js/cable_trace.js?v=20261217a"></script>
-<script src="/static/js/rack_elevation.js?v=20261217a"></script>
+<script src="/static/js/cable_trace.js?v=20261217b"></script>
+<script src="/static/js/rack_elevation.js?v=20261217b"></script>
 <script src="/static/js/security_console.js?v=20261217a"></script>
 <script src="/static/js/alerts_reports.js?v=20261217a"></script>
 <script src="/static/js/ui_kit.js?v=20261217a"></script>
 <script src="/static/js/admin_views.js?v=20261217a"></script>
 <script src="/static/js/sensors_lights_view.js?v=20261217a"></script>
-<script src="/static/js/shell_router.js?v=20261217c"></script>
+<script src="/static/js/shell_router.js?v=20261217d"></script>
 {% endblock %}
 
 {% block content %}
@@ -1414,6 +1414,8 @@
 
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && document.getElementById("monitsRackWallPopup")) {
+      ev.stopPropagation();
+      ev.preventDefault();
       window.closeRackWallPopup();
     }
   });

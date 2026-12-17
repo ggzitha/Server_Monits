@@ -344,6 +344,10 @@ class NetboxImportRequest(BaseModel):
     data: str = Field(..., min_length=2)
 
 
+class BulkRackDeleteRequest(BaseModel):
+    rack_ids: List[str] = Field(..., min_length=1)
+
+
 # ── Serialization, Audit & Floor-Plan Sync Helpers ──────────────────────────
 
 def _serialize_device(d: RackDevice) -> Dict[str, Any]:
@@ -1430,6 +1434,80 @@ async def create_rack(
     out = _serialize_rack(res.scalar_one())
     await notifier.broadcast_json({"type": "rack_updated", "action": "create", "rack_id": rack.id})
     return out
+
+
+@router.post("/bulk-delete")
+async def bulk_delete_racks(
+    body: BulkRackDeleteRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("racks:write")),
+):
+    """Bulk delete racks by ID or furniture_id, syncing the 3D floor plan and writing an AuditLog entry."""
+    ids = list(dict.fromkeys(body.rack_ids))
+    res = await db.execute(select(Rack).where((Rack.id.in_(ids)) | (Rack.furniture_id.in_(ids))))
+    rows = res.scalars().all()
+    deleted_ids = []
+    deleted_names = []
+    for rk in rows:
+        deleted_ids.append(rk.id)
+        deleted_names.append(rk.name)
+        await _upsert_rack_in_building_json(db, rk, remove=True)
+        await db.delete(rk)
+    if deleted_ids:
+        await _write_audit(
+            db,
+            current_user,
+            request,
+            "rack.bulk_delete",
+            "rack",
+            ",".join(deleted_ids[:5]),
+            {"count": len(deleted_ids), "ids": deleted_ids, "names": deleted_names},
+        )
+        await db.commit()
+        await notifier.broadcast_json({"type": "rack_updated", "action": "bulk_delete", "rack_ids": deleted_ids})
+    return {"deleted": len(deleted_ids), "ids": deleted_ids}
+
+
+@router.get("/{rack_id}/activity")
+async def get_rack_activity(
+    rack_id: str,
+    limit: int = Query(default=40, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("racks:read")),
+):
+    """Return recent AuditLog activity for a rack and its mounted devices."""
+    res = await db.execute(
+        select(Rack).options(selectinload(Rack.devices)).where((Rack.id == rack_id) | (Rack.furniture_id == rack_id))
+    )
+    rack = res.scalar_one_or_none()
+    if not rack:
+        raise HTTPException(status_code=404, detail="Rack not found")
+    target_ids = {rack.id}
+    if rack.furniture_id:
+        target_ids.add(rack.furniture_id)
+    for d in rack.devices or []:
+        target_ids.add(d.id)
+
+    aud_res = await db.execute(
+        select(AuditLog, User.username)
+        .outerjoin(User, AuditLog.user_id == User.id)
+        .where(AuditLog.resource_id.in_(target_ids))
+        .order_by(AuditLog.created_at.desc())
+        .limit(limit)
+    )
+    events = []
+    for log, uname in aud_res.all():
+        events.append({
+            "id": log.id,
+            "action": log.action,
+            "resource_type": log.resource_type,
+            "resource_id": log.resource_id,
+            "username": uname or "system",
+            "details": log.details or {},
+            "timestamp": log.created_at.isoformat() if log.created_at else None,
+        })
+    return {"rack_id": rack.id, "events": events}
 
 
 @router.get("/{rack_id}")

@@ -736,13 +736,30 @@ def run_smoke_test():
                 raise RuntimeError("Expected unified #monitsTopbar on /racks")
             if page.evaluate("() => document.documentElement.dataset.theme") != "light":
                 raise RuntimeError("Expected Light theme to persist on /racks!")
-            # Create a 48U rack via Racks tab, then switch to Devices (Brand/Category/A-Z) and mount a real hardware device
+            # Step 4: Create a 48U rack via docked #monitsDock Rack Inspector, verify Racks Table & Edit Inspector,
+            # then switch to Devices (Brand/Category/A-Z) and mount real hardware devices
             page.click("[data-sb-mode='racks']")
             page.click("#rkToggleNew")
+            page.wait_for_selector("#monitsDock.open #rkNewName", timeout=5000)
             page.fill("#rkNewName", "AI-Rack-48U")
             page.fill("#rkNewU", "48")
             page.click("#rkSubmitNew")
             page.wait_for_function("() => (document.querySelector('#racksAppRoot')?.innerText || '').includes('AI-Rack-48U')", timeout=8000)
+
+            # Verify Racks Table view + Edit Rack Inspector (General & Activity tabs)
+            page.click("[data-rk-view='table']")
+            page.wait_for_selector("#rkTableHost table.ms-table", timeout=5000)
+            page.locator('#rkTableHost tr:has-text("AI-Rack-48U") button[data-tbl-edit]').click()
+            page.wait_for_selector("#monitsDock.open [data-rktab='activity']", timeout=5000)
+            page.click("#monitsDock [data-rktab='activity']")
+            page.wait_for_timeout(250)
+            page.click("#monitsDock [data-rktab='general']")
+            page.fill("#rkNewNotes", "Step 4 unified inspector edit")
+            page.click("#rkSubmitNew")
+            page.wait_for_timeout(350)
+            page.click("[data-rk-view='elevation']")
+            page.wait_for_selector("#racksAppRoot .rk-shell", timeout=5000)
+
             page.click("[data-sb-mode='devices']")
             page.wait_for_selector("[data-quick-mount-slug]", timeout=8000)
             page.locator("[data-quick-mount-slug]").first.click()
@@ -782,19 +799,21 @@ def run_smoke_test():
             if fit_and_drag_check["objFit"] != "contain" or f"span {fit_and_drag_check['uHeight']}" not in fit_and_drag_check["gridRow"]:
                 raise RuntimeError(f"Image aspect-fit or multi-U drag preview check failed: {fit_and_drag_check}")
             print(f"  ✓ Unstretched object-fit:contain & multi-U ({fit_and_drag_check['uHeight']}U) drag ghost verified: {fit_and_drag_check}")
-            # Mount a 2nd device, connect a structured cable, and verify NetBox-style SVG Cable Trace overlay!
+            # Mount a 2nd device, open 3-tab Mounted Device Inspector in #monitsDock, connect Cable #224, and verify NetBox-style SVG Cable Trace!
             page.locator("[data-quick-mount-slug]").nth(1).click()
             page.wait_for_timeout(450)
             page.locator(".rk-dev-block").first.click()
-            page.wait_for_selector("#rkBtnAddCable", timeout=5000)
+            page.wait_for_selector("#monitsDock.open [data-devtab='cables']", timeout=5000)
+            page.click("#monitsDock [data-devtab='cables']")
+            page.wait_for_selector("#monitsDock #rkBtnAddCable", timeout=5000)
             page.evaluate("""() => {
-                const sel = document.querySelector('#cabBDev');
+                const sel = document.querySelector('#monitsDock #cabBDev');
                 if (sel && sel.options.length >= 2) sel.selectedIndex = sel.options.length - 1;
             }""")
-            page.fill("#cabLabel", "Cable #224")
-            page.click("#rkBtnAddCable")
-            page.wait_for_selector("[data-trace-port]", timeout=6000)
-            page.locator("[data-trace-port]").first.click()
+            page.fill("#monitsDock #cabLabel", "Cable #224")
+            page.click("#monitsDock #rkBtnAddCable")
+            page.wait_for_selector("#monitsDock [data-trace-port]", timeout=6000)
+            page.locator("#monitsDock [data-trace-port]").first.click()
             page.wait_for_selector("#monitsCableTraceOverlay svg", timeout=6000)
             ct_check = page.evaluate("""() => {
                 const ov = document.querySelector('#monitsCableTraceOverlay');
@@ -812,7 +831,12 @@ def run_smoke_test():
             page.wait_for_timeout(150)
             if page.locator("#monitsCableTraceOverlay").count() != 0:
                 raise RuntimeError("Escape must close #monitsCableTraceOverlay!")
-            print(f"  ✓ NetBox-style SVG Cable Trace verified on /racks (SVG diagram + Cable #224 + Related Paths + Download SVG): {ct_check}")
+            # Verify Esc closed only the top-most trace overlay while keeping #monitsDock open, then Esc again closes dock
+            if not page.evaluate("() => document.getElementById('monitsDock')?.classList.contains('open')"):
+                raise RuntimeError("First Escape should close only #monitsCableTraceOverlay, leaving #monitsDock open!")
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(150)
+            print(f"  ✓ Step 4 Racks Table, Docked Rack/Device Inspectors & NetBox SVG Cable Trace verified: {ct_check}")
             # Also verify Dark theme works cleanly on /racks
             page.evaluate("() => window.applyAppTheme('neon', true)")
             page.wait_for_timeout(200)
