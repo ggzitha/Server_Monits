@@ -235,7 +235,17 @@
           return;
         }
 
-        const drawerMap = { cables: "drawerCables", wifi: "drawerWifiSurvey" };
+        if (meta.key === "cables" && typeof window.CablesRoutingUI?.mount === "function") {
+          activeDockHandle = window.CablesRoutingUI.mount(dock, {
+            lang,
+            canWrite: canWriteRacks,
+          });
+          window._cablesCtrl = activeDockHandle;
+          syncTopbarFromPanel();
+          return;
+        }
+
+        const drawerMap = { wifi: "drawerWifiSurvey" };
         const drawerEl = document.getElementById(drawerMap[meta.drawer]);
         const bodyEl = drawerEl?.querySelector(".monits-drawer-body");
         if (drawerEl && bodyEl) {
@@ -250,11 +260,7 @@
               returnParkedDrawer();
             },
           });
-          if (meta.drawer === "cables") {
-            window.refreshCableLayersPanel?.();
-            window.refreshExistingCablesList?.();
-            window.populateCableRackEndpoints?.();
-          } else if (meta.drawer === "wifi") {
+          if (meta.drawer === "wifi") {
             window.refreshWifiSurveyPanel?.();
           }
         }

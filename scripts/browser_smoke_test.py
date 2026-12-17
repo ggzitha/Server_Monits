@@ -563,29 +563,47 @@ def run_smoke_test():
                 raise RuntimeError(f"Light theme did not propagate to Neon3D instantly: {light_check}")
             print(f"  ✓ Light theme applied instantly to app + Neon3D 3D scene: {light_check}")
 
-            # 6. Test 3D Cabling (Custom Color, Tray Snapping, Rack Endpoint Linking & 2D/3D Rendering) in Editor mode
-            print(">> [6/8] Testing 3D Cabling (Custom Color, Tray Snapping, Rack Endpoints & 2D Polylines)...")
+            # 6. Step 5: Test Unified 3D Cables & Routing Docked Table + 3-Tab Inspector (legacy #drawerCables deleted!)
+            print(">> [6/8] Testing Step 5 3D Cables & Routing Docked Table + Auto-Route + Tray Snapping (#monitsDock)...")
+            if page.locator("#drawerCables").count() != 0:
+                raise RuntimeError("Legacy #drawerCables must be deleted from DOM in Step 5!")
             page.locator("#btnEditMode").click()
             page.wait_for_timeout(400)
             page.locator("#btnModulesMenu").click()
             page.locator("#btnCablesMgr").click()
-            page.wait_for_selector("#monitsDock.open", timeout=5000)
-            # First place an overhead cable tray, then place a custom-colored fiber cable snapped to it
-            page.select_option("#cableTypeSelect", "tray")
-            page.select_option("#cableZoneSelect", "ceiling")
-            page.fill("#cableLabelInput", "Overhead Ladder Tray A")
-            page.click("button[onclick='handleAddCableRun()']")
-            page.wait_for_function("() => (document.querySelector('#cableStatusMsg')?.innerText || '').includes('Overhead Ladder Tray A')", timeout=8000)
-            page.select_option("#cableTypeSelect", "fiber")
-            page.fill("#cableColorInput", "#ff00aa")
-            page.fill("#cableLabelInput", "OM4 Trunk Custom Color")
-            page.click("button[onclick='handleAddCableRun()']")
-            page.wait_for_function("() => (document.querySelector('#cableStatusMsg')?.innerText || '').includes('OM4 Trunk Custom Color')", timeout=8000)
-            cable_msg = page.inner_text("#cableStatusMsg")
-            if "Added" not in cable_msg and "Ditambahkan" not in cable_msg:
-                raise RuntimeError(f"Expected cable addition confirmation, got '{cable_msg}'")
+            page.wait_for_selector("#monitsDock.open #msNewCableRunBtn", timeout=5000)
+
+            # 1) Create an overhead cable tray via the 3-tab Cable Run Inspector
+            page.click("#msNewCableRunBtn")
+            page.wait_for_selector("#msCableLabelInput", timeout=5000)
+            page.select_option("#msCableTypeSelect", "tray")
+            page.select_option("#msCableZoneSelect", "ceiling")
+            page.fill("#msCableLabelInput", "Overhead Ladder Tray A")
+            page.click("#msCableSaveBtn")
+            page.wait_for_selector("#msNewCableRunBtn", timeout=8000)
+            page.wait_for_function("() => (document.querySelector('#monitsDock')?.innerText || '').includes('Overhead Ladder Tray A')", timeout=8000)
+
+            # 2) Create a custom-colored fiber trunk routed via the overhead tray (Auto-Route Via Tray!)
+            page.click("#msNewCableRunBtn")
+            page.wait_for_selector("#msCableLabelInput", timeout=5000)
+            page.select_option("#msCableTypeSelect", "fiber")
+            page.fill("#msCableColorInput", "#ff00aa")
+            page.fill("#msCableLabelInput", "OM4 Trunk Custom Color")
+            page.click("#monitsDock [data-citab='routing']")
+            page.wait_for_selector("#msAutoRouteTrayBtn", timeout=5000)
+            page.click("#msAutoRouteTrayBtn")
+            page.wait_for_selector("#monitsDock [data-wp-idx='0']", timeout=5000)
+            page.click("#msCableSaveBtn")
+            page.wait_for_selector("#msNewCableRunBtn", timeout=8000)
+            page.wait_for_function("() => (document.querySelector('#monitsDock')?.innerText || '').includes('OM4 Trunk Custom Color')", timeout=8000)
+
+            # 3) Verify Layers & Port Cables sub-tabs work cleanly
+            page.click("#monitsDock [data-cbtab='layers']")
+            page.wait_for_selector("#monitsDock [data-toggle-layer]", timeout=5000)
+            page.click("#monitsDock [data-cbtab='port_cables']")
+            page.wait_for_selector("#monitsDock #msNewPortCableBtn", timeout=5000)
             page.evaluate("() => window.toggleMonitsDrawer(null)")
-            print(f"  ✓ 3D Cable routing & Tray snapping verified: {cable_msg}")
+            print("  ✓ Step 5 3D Cables & Routing Docked Table, Auto-Route Via Tray, Layers & Port Cables verified.")
 
             # 7. Test 3D CAD Editor Modification + Extras Parity (Wi-Fi Points, Thermo-Hygro Badges, Rack Labels) + Explicit Save
             print(">> [7/8] Testing 2D/3D CAD Editor Extras & Explicit Save to SQLite DB...")

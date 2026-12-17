@@ -2476,6 +2476,7 @@ export async function createNextFloorHass(options = {}) {
       }
       await this.saveBuildingNow(curB);
       panel?.shadowRoot?.querySelector("fp3d-editor")?.requestUpdate?.();
+      window.dispatchEvent(new CustomEvent("monits-cables-changed"));
       return { id: groupId, name: label, mount_y: mountY, color: chosenColor, length: totalLen, segments: segments.length, snapped_tray: snappedTray };
     },
     getCableRuns() {
@@ -2496,6 +2497,7 @@ export async function createNextFloorHass(options = {}) {
               points: Array.isArray(f.cable_points) ? f.cable_points : null,
               from_endpoint: f.from_endpoint || null,
               to_endpoint: f.to_endpoint || null,
+              snapped_tray: Boolean(f.snapped_tray),
               layer: f.show_when?.entity || null,
               length: f.total_length_m ? Number(f.total_length_m) : 0,
               _computedLen: 0,
@@ -2510,9 +2512,106 @@ export async function createNextFloorHass(options = {}) {
       }
       return [...groups.values()];
     },
-    async updateCableRun(groupId, { name, mountY, color }) {
+    async updateCableRun(groupId, { name, mountY, color, cableType, floorId, points, snapToTray, fromEndpoint, toEndpoint }) {
       const panel = window.nfPanel;
       const curB = structuredClone(panel?.data?.building || building);
+      const existing = this.getCableRuns().find(r => r.id === groupId);
+      if (!existing) return false;
+
+      // Full geometry rebuild when waypoints, type, floor, or endpoints changed
+      const needsRebuild = Array.isArray(points) && points.length >= 2;
+      if (needsRebuild) {
+        const typeKey = (cableType || existing.type || "power").replace(/^cable_/, "");
+        const typeMap = {
+          power: { type: "pack:dcim.facility:cable_power", layer: "input_boolean.layer_cable_power", d: 0.14, h: 0.06, defaultVariant: "red_hv", defaultColor: "#ef4444" },
+          fiber: { type: "pack:dcim.facility:cable_fiber", layer: "input_boolean.layer_cable_fiber", d: 0.12, h: 0.05, defaultVariant: "aqua_om4", defaultColor: "#00e5ff" },
+          ethernet: { type: "pack:dcim.facility:cable_ethernet", layer: "input_boolean.layer_cable_ethernet", d: 0.10, h: 0.05, defaultVariant: "blue_cat6a", defaultColor: "#3b82f6" },
+          tray: { type: "pack:dcim.facility:cable_tray", layer: "input_boolean.layer_cable_tray", d: 0.45, h: 0.08, defaultVariant: "galvanized", defaultColor: "#94a3b8" }
+        };
+        const spec = typeMap[typeKey] || typeMap.power;
+        for (const fl of curB.floors || []) {
+          fl.furniture = (fl.furniture || []).filter(f => (f.cable_group || f.id) !== groupId);
+        }
+        const targetFloor = (curB.floors || []).find(f => f.id === (floorId || existing.floorId)) || (curB.floors || [])[0];
+        if (!targetFloor) return false;
+
+        let pts = points.map(pt => [Number(pt[0]), Number(pt[1])]);
+        let nextY = (mountY !== undefined && mountY !== "" && Number.isFinite(Number(mountY))) ? Number(mountY) : Number(existing.mount_y ?? 0);
+        let snappedTray = false;
+        if (snapToTray && typeKey !== "tray") {
+          const trays = (targetFloor.furniture || []).filter(f => String(f.type || "").includes("cable_tray"));
+          pts = pts.map((p) => {
+            let best = p;
+            let bestDist = 0.65;
+            for (const tr of trays) {
+              const rad = ((Number(tr.rotation || 0)) * Math.PI) / 180;
+              const halfW = Number(tr.w || 1) / 2;
+              const ax = Number(tr.x) - Math.cos(rad) * halfW, az = Number(tr.z) - Math.sin(rad) * halfW;
+              const bx = Number(tr.x) + Math.cos(rad) * halfW, bz = Number(tr.z) + Math.sin(rad) * halfW;
+              const vx = bx - ax, vz = bz - az, len2 = vx * vx + vz * vz || 1;
+              const t = Math.max(0, Math.min(1, ((p[0] - ax) * vx + (p[1] - az) * vz) / len2));
+              const px = ax + t * vx, pz = az + t * vz;
+              const d = Math.hypot(p[0] - px, p[1] - pz);
+              if (d < bestDist) {
+                bestDist = d;
+                best = [Math.round(px * 100) / 100, Math.round(pz * 100) / 100];
+                if (Number.isFinite(Number(tr.mount_y))) nextY = Number(tr.mount_y);
+                snappedTray = true;
+              }
+            }
+            return best;
+          });
+        }
+        const chosenColor = (color && /^#[0-9a-fA-F]{3,8}$/.test(String(color).trim())) ? String(color).trim() : (existing.color || spec.defaultColor);
+        const fEp = fromEndpoint !== undefined ? fromEndpoint : existing.from_endpoint;
+        const tEp = toEndpoint !== undefined ? toEndpoint : existing.to_endpoint;
+        let totalLen = 0;
+        const segments = [];
+        for (let i = 0; i < pts.length - 1; i++) {
+          const [ax, az] = pts[i], [bx, bz] = pts[i + 1];
+          const dx = bx - ax, dz = bz - az;
+          const segLen = Math.max(0.2, Math.round(Math.hypot(dx, dz) * 100) / 100);
+          totalLen += segLen;
+          segments.push({
+            id: i === 0 ? groupId : `${groupId}_s${i}`,
+            cable_group: groupId,
+            cable_points: pts,
+            type: spec.type,
+            name: "",
+            show_name: i === 0,
+            x: Math.round(((ax + bx) / 2) * 100) / 100,
+            z: Math.round(((az + bz) / 2) * 100) / 100,
+            w: segLen,
+            d: spec.d,
+            h: spec.h,
+            mount_y: nextY,
+            rotation: Math.round((Math.atan2(dz, dx) * 180) / Math.PI),
+            color: chosenColor,
+            variant: spec.defaultVariant,
+            from_endpoint: fEp || null,
+            to_endpoint: tEp || null,
+            snapped_tray: snappedTray,
+            show_when: { entity: spec.layer }
+          });
+        }
+        let verticalDrop = 0;
+        if (fEp?.u_position) verticalDrop += Math.abs(nextY - (0.1 + Number(fEp.u_position) * 0.04445));
+        if (tEp?.u_position) verticalDrop += Math.abs(nextY - (0.1 + Number(tEp.u_position) * 0.04445));
+        totalLen = Math.round((totalLen + verticalDrop) * 100) / 100;
+        const label = (name !== undefined && name.trim()) ? name.trim() : existing.name;
+        for (const seg of segments) {
+          seg.name = label;
+          seg.total_length_m = totalLen;
+        }
+        targetFloor.furniture = [...(targetFloor.furniture || []), ...segments];
+        building = curB;
+        if (panel && panel.data) panel.data.edit(curB);
+        await this.saveBuildingNow(curB);
+        panel?.shadowRoot?.querySelector("fp3d-editor")?.requestUpdate?.();
+        window.dispatchEvent(new CustomEvent("monits-cables-changed"));
+        return true;
+      }
+
       let changed = false;
       for (const fl of curB.floors || []) {
         for (const f of fl.furniture || []) {
@@ -2520,6 +2619,8 @@ export async function createNextFloorHass(options = {}) {
             if (name !== undefined && name.trim()) f.name = name.trim();
             if (mountY !== undefined && mountY !== "" && Number.isFinite(Number(mountY))) f.mount_y = Number(mountY);
             if (color && /^#[0-9a-fA-F]{3,8}$/.test(String(color).trim())) f.color = String(color).trim();
+            if (fromEndpoint !== undefined) f.from_endpoint = fromEndpoint;
+            if (toEndpoint !== undefined) f.to_endpoint = toEndpoint;
             changed = true;
           }
         }
@@ -2529,6 +2630,7 @@ export async function createNextFloorHass(options = {}) {
         if (panel && panel.data) panel.data.edit(curB);
         await this.saveBuildingNow(curB);
         panel?.shadowRoot?.querySelector("fp3d-editor")?.requestUpdate?.();
+        window.dispatchEvent(new CustomEvent("monits-cables-changed"));
       }
       return changed;
     },
@@ -2541,6 +2643,8 @@ export async function createNextFloorHass(options = {}) {
       building = curB;
       if (panel && panel.data) panel.data.edit(curB);
       await this.saveBuildingNow(curB);
+      panel?.shadowRoot?.querySelector("fp3d-editor")?.requestUpdate?.();
+      window.dispatchEvent(new CustomEvent("monits-cables-changed"));
       return true;
     },
     getObjectRegistry() {

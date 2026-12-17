@@ -348,6 +348,10 @@ class BulkRackDeleteRequest(BaseModel):
     rack_ids: List[str] = Field(..., min_length=1)
 
 
+class BulkCableDeleteRequest(BaseModel):
+    cable_ids: List[str] = Field(..., min_length=1)
+
+
 # ── Serialization, Audit & Floor-Plan Sync Helpers ──────────────────────────
 
 def _serialize_device(d: RackDevice) -> Dict[str, Any]:
@@ -1290,6 +1294,35 @@ async def create_rack_cable(
     data = _serialize_cable(cable, devices_by_id)
     await notifier.broadcast_json({"type": "rack_cable_updated", "action": "create", "cable_id": cable.id})
     return data
+
+
+@router.post("/cables/bulk-delete")
+async def bulk_delete_rack_cables(
+    body: BulkCableDeleteRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission("racks:write")),
+):
+    """Bulk delete structured port-to-port RackCables with AuditLog & WebSocket broadcast."""
+    ids = list(dict.fromkeys(body.cable_ids))
+    rows = (await db.execute(select(RackCable).where(RackCable.id.in_(ids)))).scalars().all()
+    deleted_ids = []
+    for c in rows:
+        deleted_ids.append(c.id)
+        await db.delete(c)
+    if deleted_ids:
+        await _write_audit(
+            db,
+            current_user,
+            request,
+            "rack.cable.bulk_delete",
+            "rack_cable",
+            ",".join(deleted_ids[:5]),
+            {"count": len(deleted_ids), "ids": deleted_ids},
+        )
+        await db.commit()
+        await notifier.broadcast_json({"type": "rack_cable_updated", "action": "bulk_delete", "cable_ids": deleted_ids})
+    return {"deleted": len(deleted_ids), "ids": deleted_ids}
 
 
 @router.patch("/cables/{cable_id}")
