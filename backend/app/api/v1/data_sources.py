@@ -7,12 +7,14 @@ import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.deps import get_db, require_permission
+from backend.app.core.audit import record_audit_log
+from backend.app.core.config import settings
 from backend.app.core.security import encrypt_secret, decrypt_secret, generate_secure_token
 from backend.app.db.models.data_source import DataSource
 from backend.app.services.http_poller import execute_safe_http_poll
@@ -68,6 +70,7 @@ async def list_data_sources(
     stmt = select(DataSource).order_by(DataSource.created_at.desc())
     res = await db.execute(stmt)
     sources = res.scalars().all()
+    env_ds_names = {str(d.get("name", "")).strip() for d in settings.get_env_datasources()}
 
     return [
         {
@@ -76,6 +79,7 @@ async def list_data_sources(
             "source_type": s.source_type,
             "config": mask_config(s.config),
             "is_active": s.is_active,
+            "env_managed": s.name in env_ds_names,
             "last_polled_at": s.last_polled_at,
             "last_status": s.last_status,
             "last_error": s.last_error,
@@ -88,6 +92,7 @@ async def list_data_sources(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_data_source(
     data: DataSourceCreate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     user=Depends(require_permission("settings:write")),
 ):
@@ -113,6 +118,14 @@ async def create_data_source(
     db.add(source)
     await db.commit()
     await db.refresh(source)
+    await record_audit_log(
+        db,
+        "DATASOURCE_CREATE",
+        resource_type="data_sources",
+        resource_id=source.id,
+        details={"name": source.name, "source_type": source.source_type},
+        request=request,
+    )
 
     return {
         "id": source.id,
@@ -153,6 +166,7 @@ async def get_data_source(
 async def update_data_source(
     source_id: str,
     data: DataSourceUpdate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     user=Depends(require_permission("settings:write")),
 ):
@@ -182,6 +196,14 @@ async def update_data_source(
 
     await db.commit()
     await db.refresh(source)
+    await record_audit_log(
+        db,
+        "DATASOURCE_UPDATE",
+        resource_type="data_sources",
+        resource_id=source.id,
+        details={"name": source.name, "is_active": source.is_active},
+        request=request,
+    )
 
     return {
         "id": source.id,
@@ -195,6 +217,7 @@ async def update_data_source(
 @router.delete("/{source_id}")
 async def delete_data_source(
     source_id: str,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     user=Depends(require_permission("settings:write")),
 ):
@@ -204,9 +227,18 @@ async def delete_data_source(
     if not source:
         raise HTTPException(status_code=404, detail="Data source not found")
 
+    ds_name = source.name
     await db.delete(source)
     await db.commit()
-    return {"message": f"Data source '{source.name}' deleted successfully."}
+    await record_audit_log(
+        db,
+        "DATASOURCE_DELETE",
+        resource_type="data_sources",
+        resource_id=source_id,
+        details={"name": ds_name},
+        request=request,
+    )
+    return {"message": f"Data source '{ds_name}' deleted successfully."}
 
 
 async def _run_source_test(source_type: str, config: Dict[str, Any]) -> Dict[str, Any]:

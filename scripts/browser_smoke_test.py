@@ -54,17 +54,17 @@ def seed_admin_for_smoke_test():
             else:
                 cfg.value = "true"
 
-            r_res = await db.execute(select(Role).where(Role.name == "Admin"))
-            admin_role = r_res.scalar_one_or_none()
-            if not admin_role:
-                admin_role = Role(
-                    name="Admin",
-                    description="Full administrative access",
-                    permissions=["*"],
-                    is_system=True,
-                )
-                db.add(admin_role)
-                await db.flush()
+            from backend.app.core.rbac import SYSTEM_ROLES
+            for r_name, r_info in SYSTEM_ROLES.items():
+                if not (await db.execute(select(Role).where(Role.name == r_name))).scalar_one_or_none():
+                    db.add(Role(
+                        name=r_name,
+                        description=r_info["description"],
+                        permissions=r_info["permissions"],
+                        is_system=r_info["is_system"],
+                    ))
+            await db.flush()
+            admin_role = (await db.execute(select(Role).where(Role.name == "Admin"))).scalar_one()
 
             u_res = await db.execute(select(User).where(User.username == TEST_ADMIN_USER))
             admin_user = u_res.scalar_one_or_none()
@@ -601,11 +601,11 @@ def run_smoke_test():
             print("  ✓ Modified 3D building in Editor and saved via 💾 Save button.")
 
             # 8. Navigate via SPA (NO full reload!) to /admin/users, /admin/settings, /admin/audit, /security, /racks!
-            print(">> [8/8] Verifying ONE Shell (zero reloads!), Light/Dark theme persistence & responsive viewports...")
+            print(">> [8/8] Verifying ONE Shell (zero reloads!), Step 2 Admin CRUD (Users/Roles, Settings, Audit) & Light/Dark themes...")
             page.locator("#btnAdminMenu").click()
             page.locator("#btnNavUsers").click()
             page.wait_for_url(f"{BASE_URL}/admin/users", timeout=8000)
-            page.wait_for_selector("#msUsersTableHost", timeout=8000)
+            page.wait_for_selector("#msUsersContent", timeout=8000)
             if page.evaluate("() => window.__monitsSpaBootId") != spa_boot_id:
                 raise RuntimeError("Navigating to /admin/users caused a full page reload instead of staying in unified SPA shell!")
             if page.locator("header#monitsTopbar.ms-topbar").count() != 1:
@@ -613,10 +613,35 @@ def run_smoke_test():
             if page.evaluate("() => document.documentElement.dataset.theme") != "light":
                 raise RuntimeError("Expected Light theme to persist on /admin/users!")
 
+            # Step 2 Users & Roles CRUD flow: Create user -> Edit user -> Delete user + inspect Roles tab
+            page.click("#msNewUserBtn")
+            page.wait_for_selector("#monitsDock.open #msUserInspectorForm", timeout=5000)
+            page.fill('#msUserInspectorForm input[name="username"]', "smoke_op")
+            page.fill('#msUserInspectorForm input[name="email"]', "smoke_op@dc.internal")
+            page.fill('#msUserInspectorForm input[name="password"]', "SmokeOpPass123!")
+            page.click("#msUserSaveBtn")
+            page.wait_for_function("() => (document.querySelector('#msUsersContent')?.innerText || '').includes('smoke_op')", timeout=8000)
+            # Open Edit inspector for smoke_op, update email, save, then delete via confirm modal
+            page.locator('#msUsersContent tbody tr', has_text="smoke_op").locator('[data-open-user]').click()
+            page.wait_for_selector("#monitsDock.open #msUserInspectorForm", timeout=5000)
+            page.fill('#msUserInspectorForm input[name="email"]', "smoke_op_v2@dc.internal")
+            page.click("#msUserSaveBtn")
+            page.wait_for_function("() => (document.querySelector('#msUsersContent')?.innerText || '').includes('smoke_op_v2@dc.internal')", timeout=8000)
+            page.locator('#msUsersContent tbody tr', has_text="smoke_op").locator('[data-open-user]').click()
+            page.wait_for_selector("#msDeleteUserBtn", timeout=5000)
+            page.click("#msDeleteUserBtn")
+            page.locator('.ms-modal [data-act="confirm"]').click()
+            page.wait_for_function("() => !(document.querySelector('#msUsersContent')?.innerText || '').includes('smoke_op')", timeout=8000)
+            # Switch to Roles & Permissions tab
+            page.click('#msUsersTabs .ms-tab[data-utab="roles"]')
+            page.wait_for_function("() => (document.querySelector('#msUsersContent')?.innerText || '').includes('Admin')", timeout=5000)
+
             page.locator("#btnAdminMenu").click()
             page.locator("#btnNavSettings").click()
             page.wait_for_url(f"{BASE_URL}/admin/settings", timeout=8000)
-            page.wait_for_selector("#msSettingsBody", timeout=8000)
+            page.wait_for_selector("#msSettingsTabs", timeout=8000)
+            # Switch to Sensor & Grafana Data Sources tab & verify full CRUD button
+            page.click('#msSettingsTabs .ms-tab[data-stab="datasources"]')
             page.wait_for_selector("#msDataSourcesCard #msAddDsBtn", timeout=8000)
             if page.evaluate("() => window.__monitsSpaBootId") != spa_boot_id:
                 raise RuntimeError("Navigating to /admin/settings caused a full page reload!")
@@ -624,7 +649,13 @@ def run_smoke_test():
             page.locator("#btnAdminMenu").click()
             page.locator("#btnNavAudit").click()
             page.wait_for_url(f"{BASE_URL}/admin/audit", timeout=8000)
-            page.wait_for_selector("#msAuditTableHost", timeout=8000)
+            page.wait_for_selector("#msAuditTableHost table.ms-table", timeout=8000)
+            audit_export_ok = page.evaluate("""async () => {
+                const r = await fetch('/api/v1/audit/export?format=csv');
+                return r.status === 200 && (r.headers.get('content-type') || '').includes('text/csv');
+            }""")
+            if not audit_export_ok:
+                raise RuntimeError("Audit CSV export failed!")
             if page.evaluate("() => window.__monitsSpaBootId") != spa_boot_id:
                 raise RuntimeError("Navigating to /admin/audit caused a full page reload!")
 
@@ -635,7 +666,7 @@ def run_smoke_test():
             page.wait_for_url(f"{BASE_URL}/admin/audit", timeout=5000)
             if page.evaluate("() => window.__monitsSpaBootId") != spa_boot_id:
                 raise RuntimeError("Browser Back/Forward caused a full page reload!")
-            print("  ✓ Zero-reload SPA routing + Browser Back/Forward verified across /admin/users, /admin/settings, /admin/audit!")
+            print("  ✓ Step 2 Users & Roles CRUD, Tabbed Settings + Data Sources, Audit Filters/Export & Back/Forward verified (zero reload)!")
 
             # Verify Phase 6 Security Console (/security) inside the SAME shell
             page.locator("#btnModulesMenu").click()

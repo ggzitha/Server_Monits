@@ -1,10 +1,11 @@
 from typing import List
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.deps import get_db, require_permission
+from backend.app.core.audit import record_audit_log
 from backend.app.core.rbac import PERMISSIONS
 from backend.app.db.models.user import Role
 
@@ -12,22 +13,21 @@ router = APIRouter(prefix="/roles", tags=["roles"])
 
 
 class CreateRoleRequest(BaseModel):
-    name: str
+    name: str = Field(..., min_length=2, max_length=64)
     description: str = ""
-    permissions: List[str]
+    permissions: List[str] = Field(default_factory=list)
 
 
 class UpdateRoleRequest(BaseModel):
     description: str = ""
-    permissions: List[str]
+    permissions: List[str] = Field(default_factory=list)
 
 
 @router.get("", dependencies=[Depends(require_permission("roles:read"))])
 async def list_roles(db: AsyncSession = Depends(get_db)):
     """List all system and custom roles along with the permissions dictionary."""
     stmt = select(Role).order_by(Role.is_system.desc(), Role.name.asc())
-    res = await db.execute(stmt)
-    roles = res.scalars().all()
+    roles = (await db.execute(stmt)).scalars().all()
 
     return {
         "roles": [
@@ -44,22 +44,33 @@ async def list_roles(db: AsyncSession = Depends(get_db)):
     }
 
 
-@router.post("", dependencies=[Depends(require_permission("roles:write"))])
-async def create_role(req: CreateRoleRequest, db: AsyncSession = Depends(get_db)):
+@router.post("", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permission("roles:write"))])
+async def create_role(req: CreateRoleRequest, request: Request, db: AsyncSession = Depends(get_db)):
     """Create a new custom role."""
-    chk = await db.execute(select(Role).where(Role.name == req.name))
+    name = req.name.strip()
+    chk = await db.execute(select(Role).where(Role.name == name))
     if chk.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Role name already exists")
 
+    valid_perms = [p for p in req.permissions if p in PERMISSIONS]
     new_role = Role(
-        name=req.name,
-        description=req.description,
-        permissions=req.permissions,
+        name=name,
+        description=req.description.strip(),
+        permissions=valid_perms,
         is_system=False,
     )
     db.add(new_role)
     await db.commit()
     await db.refresh(new_role)
+
+    await record_audit_log(
+        db,
+        "ROLE_CREATE",
+        resource_type="roles",
+        resource_id=new_role.id,
+        details={"name": new_role.name, "permissions": valid_perms},
+        request=request,
+    )
 
     return {
         "id": new_role.id,
@@ -71,19 +82,61 @@ async def create_role(req: CreateRoleRequest, db: AsyncSession = Depends(get_db)
 
 
 @router.put("/{role_id}", dependencies=[Depends(require_permission("roles:write"))])
-async def update_role(role_id: str, req: UpdateRoleRequest, db: AsyncSession = Depends(get_db)):
+async def update_role(role_id: str, req: UpdateRoleRequest, request: Request, db: AsyncSession = Depends(get_db)):
     """Update permissions or description of a custom role."""
-    stmt = select(Role).where(Role.id == role_id)
-    res = await db.execute(stmt)
-    role = res.scalar_one_or_none()
+    role = (await db.execute(select(Role).where(Role.id == role_id))).scalar_one_or_none()
     if not role:
         raise HTTPException(status_code=404, detail="Role not found")
-        
+
     if role.is_system:
         raise HTTPException(status_code=400, detail="Cannot modify built-in system role")
 
-    role.description = req.description
-    role.permissions = req.permissions
+    valid_perms = [p for p in req.permissions if p in PERMISSIONS]
+    role.description = req.description.strip()
+    role.permissions = valid_perms
     await db.commit()
-    return {"success": True, "message": "Role updated"}
 
+    await record_audit_log(
+        db,
+        "ROLE_UPDATE",
+        resource_type="roles",
+        resource_id=role.id,
+        details={"name": role.name, "permissions": valid_perms},
+        request=request,
+    )
+    return {
+        "success": True,
+        "message": "Role updated",
+        "role": {
+            "id": role.id,
+            "name": role.name,
+            "description": role.description,
+            "permissions": role.permissions,
+            "is_system": role.is_system,
+        },
+    }
+
+
+@router.delete("/{role_id}", dependencies=[Depends(require_permission("roles:write"))])
+async def delete_role(role_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """Delete a custom role (built-in system roles cannot be deleted)."""
+    role = (await db.execute(select(Role).where(Role.id == role_id))).scalar_one_or_none()
+    if not role:
+        raise HTTPException(status_code=404, detail="Role not found")
+
+    if role.is_system:
+        raise HTTPException(status_code=400, detail="Cannot delete built-in system role")
+
+    name = role.name
+    await db.delete(role)
+    await db.commit()
+
+    await record_audit_log(
+        db,
+        "ROLE_DELETE",
+        resource_type="roles",
+        resource_id=role_id,
+        details={"name": name},
+        request=request,
+    )
+    return {"success": True, "deleted": True, "id": role_id}

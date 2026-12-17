@@ -31,6 +31,17 @@ from backend.app.db.models.user import User
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+def _is_cookie_secure(request: Request) -> bool:
+    """Resolve cookie Secure flag from AUTH_COOKIE_SECURE (auto|true|false), DEBUG, and HTTPS scheme."""
+    mode = (settings.AUTH_COOKIE_SECURE or "auto").strip().lower()
+    if mode == "true":
+        return True
+    if mode == "false" or settings.DEBUG or settings.APP_ENV == "test":
+        return False
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower()
+    return proto == "https"
+
+
 class LoginRequest(BaseModel):
     username: str
     password: str
@@ -70,7 +81,7 @@ async def get_csrf_token(response: Response):
         value=token,
         httponly=False,
         samesite="lax",
-        secure=not settings.DEBUG,
+        secure=_is_cookie_secure(request),
     )
     return {"csrf_token": token}
 
@@ -192,7 +203,7 @@ async def login(
         value=session_token,
         httponly=True,
         samesite="lax",
-        secure=not settings.DEBUG,
+        secure=_is_cookie_secure(request),
         max_age=expire_hours * 3600,
     )
 
@@ -203,7 +214,7 @@ async def login(
         value=csrf_token,
         httponly=False,
         samesite="lax",
-        secure=not settings.DEBUG,
+        secure=_is_cookie_secure(request),
         max_age=expire_hours * 3600,
     )
 
@@ -308,14 +319,14 @@ async def verify_2fa(
         value=session_token,
         httponly=True,
         samesite="lax",
-        secure=not settings.DEBUG,
+        secure=_is_cookie_secure(request),
     )
     response.set_cookie(
         key=settings.CSRF_COOKIE_NAME,
         value=csrf_token,
         httponly=False,
         samesite="lax",
-        secure=not settings.DEBUG,
+        secure=_is_cookie_secure(request),
     )
 
     action = "AUTH_2FA_BACKUP_USED" if used_backup else "AUTH_2FA_SUCCESS"

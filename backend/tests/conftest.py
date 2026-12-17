@@ -7,9 +7,14 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 
 # Force test configuration
 os.environ["APP_ENV"] = "test"
+os.environ["APP_DEBUG"] = "true"
 os.environ["DEBUG"] = "true"
+os.environ["AUTH_COOKIE_SECURE"] = "false"
 os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
 
+from pathlib import Path
+import backend.app.core.config as config_module
+config_module.ENV_FILE = Path("__pytest_isolated_nonexistent__.env")
 from backend.app.core.config import settings
 settings.DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
