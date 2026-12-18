@@ -1,0 +1,40 @@
+# Version control & IDE metadata
+.git
+.gitignore
+.github
+.vscode
+.idea
+
+# Local secrets & runtime databases (NEVER bake into image or send in build context)
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+data/
+
+# Large non-runtime folders (~872 MB reference folder, helper scripts, tests)
+reference/
+scripts/
+frontend/
+survey-agent/
+Task.md
+*.log
+
+# Python caches & test artifacts (prevent spurious cache invalidation)
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+backend/tests/
+.venv/
+venv/
+
+# Docker & docs meta that don't affect runtime container
+docker-compose*.yml
+Dockerfile*
+README.md

@@ -69,11 +69,16 @@ python scripts/browser_smoke_test.py
 
 ---
 
-## 2. How to Pack & Push to Docker Hub (`kenconex/server_monits`)
+## 2. How to Pack & Push to Docker Hub (`kenconex/srv-room_monits`)
+
+The [Dockerfile](Dockerfile) and [.dockerignore](.dockerignore) are tuned for **fast incremental BuildKit builds**:
+- `.dockerignore` strips `reference/` (~872 MB), `.git/`, local DBs, `.env`, tests, and `__pycache__/` so the build context stays ~20 MB instead of ~906 MB.
+- `apt-get` and `pip install` use BuildKit cache mounts (`--mount=type=cache`) and stay cached unless `backend/requirements.txt` changes.
+- Static assets (`rack_assets`, `vendor`, `neonplan3d`) are copied in separate `--chown` layers **before** UI JS/CSS/templates and Python code, with no trailing `chown -R` duplication layer. Updating code only rebuilds & pushes the tiny (~1 MB) changed layer (`Layer already exists` for everything else).
 
 ### Prerequisites
-- Docker Engine / Docker Desktop installed and running.
-- A Docker Hub account with access to `kenconex/server_monits`.
+- Docker Engine / Docker Desktop with BuildKit enabled (default in Docker 23+).
+- A Docker Hub account with access to `kenconex/srv-room_monits`.
 
 ### Step 1: Log in to Docker Hub
 
@@ -82,46 +87,50 @@ docker login
 # Enter Docker Hub username (kenconex) and Personal Access Token / password
 ```
 
-### Step 2: Build and Push (Standard Single-Architecture — `amd64`)
+### Step 2: Build, Test & Push with `docker compose` (Incremental — Never Rebuilds from Zero)
 
-Run from the root of the `Server_Monits` repository:
+All BuildKit caching (`cache_from: kenconex/srv-room_monits:latest` and `BUILDKIT_INLINE_CACHE=1`) is already configured inside [docker-compose.yml](docker-compose.yml), [Dockerfile](Dockerfile), and [.dockerignore](.dockerignore). Just run regular `docker compose` commands from the repository root:
 
 ```bash
-# 1. Build and tag both a version tag and latest
-docker build -t kenconex/server_monits:1.0.0 -t kenconex/server_monits:latest .
+# 1. Incremental rebuild & start (reuses cached apt/pip/assets; only modified layers rebuild)
+docker compose up -d --build
 
-# 2. (Optional) Quick local verification before pushing
-docker run --rm -d --name monits_check -p 8000:8000 \
-  -e APP_ENV=development \
-  -e DATABASE_URL=sqlite+aiosqlite:////app/data/test.db \
-  -e SECRET_KEY=temp-check-key-32-chars-minimum-1234 \
-  kenconex/server_monits:latest
+# 2. (Optional) Verify the updated container is healthy
 curl -f http://localhost:8000/ready
-docker stop monits_check
 
-# 3. Push both tags to Docker Hub
-docker push kenconex/server_monits:1.0.0
-docker push kenconex/server_monits:latest
+# 3. Push ONLY newly modified layers to Docker Hub ("Layer already exists" for unchanged layers)
+docker compose push
+# (or: docker push kenconex/srv-room_monits:latest)
 ```
 
-### Step 2 (Alternative): Multi-Architecture Build (`linux/amd64` + `linux/arm64`)
+> **Note:** On the very first build after pulling the optimized `Dockerfile`, Docker builds the new layer layout once. Every subsequent `docker compose up --build` or `docker compose build` skips unchanged steps (`CACHED`) and finishes in seconds.
+>
+> **To tag a release version without rebuilding anything:**
+> ```bash
+> docker tag kenconex/srv-room_monits:latest kenconex/srv-room_monits:1.0.0
+> docker push kenconex/srv-room_monits:1.0.0
+> ```
+> Avoid `--no-cache` and `docker builder prune -a` between routine updates (use `docker image prune` to clean old unused images while keeping layer cache).
 
-Recommended if you want the image to run on both standard x86_64 servers and ARM64 servers (e.g., Raspberry Pi, Oracle Cloud ARM, Apple Silicon):
+### Step 2 (Alternative): Multi-Architecture Incremental Build (`linux/amd64` + `linux/arm64`)
+
+Uses a persistent registry build cache (`kenconex/srv-room_monits:buildcache`) so even multi-arch builds never start from step 1:
 
 ```bash
 # Create & bootstrap a buildx builder (one-time setup)
 docker buildx create --name monits-builder --use
 docker buildx inspect --bootstrap
 
-# Build and push multi-arch manifest directly to Docker Hub
+# Incremental multi-arch build & push
 docker buildx build \
   --platform linux/amd64,linux/arm64 \
-  -t kenconex/server_monits:1.0.0 \
-  -t kenconex/server_monits:latest \
+  --cache-from type=registry,ref=kenconex/srv-room_monits:buildcache \
+  --cache-to type=registry,ref=kenconex/srv-room_monits:buildcache,mode=max \
+  -t kenconex/srv-room_monits:latest \
   --push .
 ```
 
-Verify the published image on Docker Hub: `https://hub.docker.com/r/kenconex/server_monits`
+Verify the published image on Docker Hub: `https://hub.docker.com/r/kenconex/srv-room_monits`
 
 ---
 
@@ -189,7 +198,7 @@ chmod 600 .env
 ```yaml
 services:
   app:
-    image: kenconex/server_monits:latest
+    image: kenconex/srv-room_monits:latest
     container_name: server_monits_app
     restart: unless-stopped
     ports:
@@ -246,6 +255,42 @@ networks:
 docker compose pull
 docker compose up -d
 ```
+
+### Deploying with Dockge
+
+Dockge saves whatever you paste into its **`.env`** box directly as `.env` in `/opt/stacks/<stack>/` next to `compose.yaml`.
+
+1. In Dockge, click **+ Compose**, name your stack (e.g. `server-monits`), and paste the `compose.yaml` above (keep `env_file: - .env` and do **not** add a hardcoded `environment:` block on `app`, because `environment:` overrides `.env`).
+2. In Dockge's **`.env`** panel below the compose editor, paste your environment variables in plain `KEY=VALUE` format (no leading `-`, no `${...}` wrappers):
+   ```env
+   APP_ENV=production
+   SECRET_KEY=replace-with-32-byte-random-hex
+
+   # Database (PostgreSQL default, or swap to mysql+asyncmy://... for MariaDB/MySQL)
+   DB_USER=postgres
+   DB_PASSWORD=change_this_strong_db_password
+   DB_NAME=server_monits
+   DATABASE_URL=postgresql+asyncpg://postgres:change_this_strong_db_password@db:5432/server_monits
+
+   # Optional: Zero-touch admin bootstrap (skips Setup Wizard)
+   ADMIN_USERNAME=admin
+   ADMIN_EMAIL=admin@datacenter.internal
+   ADMIN_PASSWORD=
+
+   # Stream Gateway (Frigate / go2rtc)
+   FRIGATE_URL=http://frigate:1984
+   FRIGATE_USERNAME=
+   FRIGATE_PASSWORD=
+
+   # External MQTT Broker (optional)
+   MQTT_HOST=
+   MQTT_PORT=1883
+   MQTT_USERNAME=
+   MQTT_PASSWORD=
+   MQTT_TLS=false
+   ```
+   > **Important:** In Dockge, you do **not** need `- ./.env:/app/.env` under `volumes:` because `env_file: - .env` already passes every variable into the container.
+3. Click **Deploy** (and whenever you edit Dockge's `.env` later, click **Update / Restart** to apply the new values).
 
 ### Step 5: Verify Health & Complete Setup
 

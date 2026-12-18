@@ -297,7 +297,7 @@ async def _run_source_test(source_type: str, config: Dict[str, Any]) -> Dict[str
             "csv_template": "timestamp,sensor_id,temperature,humidity,battery\n2026-11-10T12:00:00Z,SN-01,21.5,45.2,3.6",
         }
 
-    elif source_type in ("sqlite", "postgresql", "mysql"):
+    elif source_type in ("sqlite", "postgresql", "mysql", "mariadb"):
         try:
             probe_sql = "SELECT 1 AS ok"
             res = await _execute_sql_query(source_type, config, probe_sql, hours_back=24, limit=5)
@@ -386,9 +386,50 @@ async def _execute_sql_query(
         finally:
             await conn.close()
 
-    elif source_type == "mysql":
-        try:
+    elif source_type in ("mysql", "mariadb"):
+        def _serialize_val(v: Any) -> Any:
+            if hasattr(v, "isoformat"):
+                return v.isoformat()
+            if isinstance(v, (bytes, bytearray)):
+                return v.decode("utf-8", errors="replace")
+            if type(v).__name__ == "Decimal":
+                return float(v)
+            return v
+
+        mysql_driver = None
+        for mod_name in ("asyncmy", "aiomysql", "pymysql"):
+            try:
+                __import__(mod_name)
+                mysql_driver = mod_name
+                break
+            except ImportError:
+                continue
+
+        if mysql_driver == "asyncmy":
+            import asyncmy
+            from asyncmy.cursors import DictCursor as AsyncmyDictCursor
+
+            conn = await asyncmy.connect(
+                host=config.get("host", "127.0.0.1"),
+                port=int(config.get("port", 3306)),
+                user=config.get("username", "root"),
+                password=config.get("password", ""),
+                database=config.get("database", ""),
+                connect_timeout=5,
+            )
+            try:
+                async with conn.cursor(AsyncmyDictCursor) as cur:
+                    await cur.execute(sql)
+                    fetched = await cur.fetchmany(limit)
+                    if fetched:
+                        columns = list(fetched[0].keys())
+                        for r in fetched:
+                            rows.append({k: _serialize_val(v) for k, v in r.items()})
+            finally:
+                await conn.ensure_closed()
+        elif mysql_driver == "aiomysql":
             import aiomysql
+
             conn = await aiomysql.connect(
                 host=config.get("host", "127.0.0.1"),
                 port=int(config.get("port", 3306)),
@@ -404,36 +445,36 @@ async def _execute_sql_query(
                     if fetched:
                         columns = list(fetched[0].keys())
                         for r in fetched:
-                            rows.append({k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in r.items()})
+                            rows.append({k: _serialize_val(v) for k, v in r.items()})
             finally:
                 conn.close()
-        except ImportError:
+        elif mysql_driver == "pymysql":
+            import pymysql
+
+            conn = pymysql.connect(
+                host=config.get("host", "127.0.0.1"),
+                port=int(config.get("port", 3306)),
+                user=config.get("username", "root"),
+                password=config.get("password", ""),
+                database=config.get("database", ""),
+                connect_timeout=5,
+                cursorclass=pymysql.cursors.DictCursor,
+            )
             try:
-                import pymysql
-                conn = pymysql.connect(
-                    host=config.get("host", "127.0.0.1"),
-                    port=int(config.get("port", 3306)),
-                    user=config.get("username", "root"),
-                    password=config.get("password", ""),
-                    database=config.get("database", ""),
-                    connect_timeout=5,
-                    cursorclass=pymysql.cursors.DictCursor,
-                )
-                try:
-                    with conn.cursor() as cur:
-                        cur.execute(sql)
-                        fetched = cur.fetchmany(limit)
-                        if fetched:
-                            columns = list(fetched[0].keys())
-                            for r in fetched:
-                                rows.append({k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in r.items()})
-                finally:
-                    conn.close()
-            except ImportError:
-                raise HTTPException(
-                    status_code=400,
-                    detail="MySQL driver (pymysql or aiomysql) is not installed in this Python environment. Install pymysql to query external MySQL servers.",
-                )
+                with conn.cursor() as cur:
+                    cur.execute(sql)
+                    fetched = cur.fetchmany(limit)
+                    if fetched:
+                        columns = list(fetched[0].keys())
+                        for r in fetched:
+                            rows.append({k: _serialize_val(v) for k, v in r.items()})
+            finally:
+                conn.close()
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail="MySQL driver (asyncmy, pymysql, or aiomysql) is not installed in this Python environment.",
+            )
 
     else:
         raise HTTPException(status_code=400, detail=f"SQL Query Runner is for SQLite/PostgreSQL/MySQL sources, got '{source_type}'")

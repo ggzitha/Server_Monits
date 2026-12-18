@@ -1,8 +1,13 @@
 services:
   app:
+    image: kenconex/srv-room_monits:latest
     build:
       context: .
       dockerfile: Dockerfile
+      cache_from:
+        - kenconex/srv-room_monits:latest
+      args:
+        BUILDKIT_INLINE_CACHE: "1"
     container_name: server_monits_dev_app
     ports:
       - "8000:8000"
